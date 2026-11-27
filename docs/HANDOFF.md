@@ -1283,6 +1283,14 @@ Core priorities, in his words:
 
 ## How Diego runs it (the plain-English setup)
 
+**Opening the app (2026-11-27, Diego: *"I need an easy way to open the webpage, I can never
+find it"*):** a **"Vault Verdict"** icon (gold VV, `assets/vault-verdict.ico`) on his Desktop and
+in the Start menu runs `chrome.exe --profile-directory=Default --app=http://127.0.0.1:8787/`, so
+the app gets its own window, the way his DIM shortcut does. It must stay on Chrome's **Default**
+profile: his set ratings (`vv-ratings`) live in that profile's localStorage. Every page is one
+tab away in the top bar, Armor Review included. Shortcuts live outside the repo; recreate them
+if lost.
+
 ### Which kind of Claude session is this? (2026-08-29 — read before anything else)
 
 **The app runs on Diego's Windows PC.** `C:\Users\diego\Desktop\cola_ai_v3\trmnl_display` is the
