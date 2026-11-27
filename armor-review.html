@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Armor Review</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  .rv-bar{display:flex;gap:16px;flex-wrap:wrap;align-items:center;border:1px solid var(--line);background:var(--panel);padding:10px 14px;margin:14px 0}
+  .rv-bar b{color:var(--white);font-variant-numeric:tabular-nums}
+  .rv-bar .rv-sp{flex:1}
+  .rv-k{font-family:var(--disp);text-transform:uppercase;letter-spacing:.12em;font-size:10px;color:var(--dim)}
+  .rv-warn{border:1px solid var(--gold);color:var(--gold);padding:10px 14px;margin-bottom:14px;font-size:13px;line-height:1.5}
+  .rv-err{border:1px solid var(--junk);color:var(--junk);padding:10px 14px;margin-bottom:14px;font-size:13px}
+
+  .rv-card{border:1px solid var(--line);background:var(--panel)}
+  .rv-flags{display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px 0}
+  .rv-flag{font-family:var(--disp);text-transform:uppercase;letter-spacing:.1em;font-size:10px;padding:3px 8px;border:1px solid var(--line-strong);color:var(--mut)}
+  .rv-flag.new{border-color:var(--fav-auto);color:var(--fav-auto)}
+  .rv-flag.chg{border-color:var(--gold);color:var(--gold)}
+  .rv-flag.close{border-color:var(--purp);color:var(--purp)}
+  .rv-pieces{display:grid;grid-template-columns:1fr;gap:0}
+  .rv-pieces.two{grid-template-columns:1fr 1fr}
+  .rv-p{padding:14px;min-width:0}
+  .rv-pieces.two .rv-p+.rv-p{border-left:1px solid var(--line)}
+  .rv-cap{font-family:var(--disp);text-transform:uppercase;letter-spacing:.12em;font-size:10px;color:var(--dim);margin-bottom:8px}
+  .rv-head{display:flex;gap:12px;align-items:flex-start;margin-bottom:12px}
+  .rv-ico{width:60px;height:60px;flex:0 0 auto;border:2px solid var(--legendary);background:#000}
+  .rv-ico.ex{border-color:var(--gold)}
+  .rv-ico img{width:100%;height:100%;display:block}
+  .rv-nm{font-family:var(--disp);color:var(--white);font-size:18px;font-weight:500;line-height:1.2;overflow-wrap:anywhere}
+  .rv-meta{color:var(--mut);font-size:12.5px;line-height:1.5;margin-top:3px}
+  .rv-meta b{color:var(--ink);font-weight:500}
+  .rv-stats{display:grid;grid-template-columns:72px 1fr 30px;gap:5px 8px;align-items:center;font-size:12.5px;max-width:560px}
+  .rv-sn{color:var(--mut)}
+  .rv-sn.fav{color:var(--gold)}
+  .rv-track{height:8px;background:rgba(255,255,255,.07)}
+  .rv-fill{height:100%;background:var(--ink)}
+  .rv-sv{text-align:right;font-variant-numeric:tabular-nums;color:var(--white)}
+  .rv-sv.up{color:var(--fav-auto)} .rv-sv.dn{color:var(--junk)}
+  .rv-tot{margin-top:8px;color:var(--mut);font-size:12.5px}
+  .rv-tot b{color:var(--white)}
+
+  .rv-verdict{border-top:1px solid var(--line);padding:14px}
+  .rv-v{display:inline-block;font-family:var(--disp);font-weight:700;letter-spacing:.12em;text-transform:uppercase;font-size:14px;padding:5px 12px;color:#0b0c0d;margin-bottom:8px}
+  .rv-v.keep{background:var(--keep)} .rv-v.junk{background:var(--junk)} .rv-v.review{background:var(--gold)} .rv-v.oos{background:var(--dim)}
+  .rv-why{color:var(--ink);font-size:14px;line-height:1.55}
+  .rv-prev{color:var(--gold);font-size:13px;margin-top:8px}
+
+  .rv-act{display:flex;gap:10px;flex-wrap:wrap;padding:0 14px 14px}
+  .rv-btn{font-family:var(--disp);text-transform:uppercase;letter-spacing:.1em;font-weight:700;font-size:13px;padding:12px 22px;border:1px solid var(--line-strong);background:transparent;color:var(--ink);cursor:pointer;min-width:120px}
+  .rv-btn:hover{border-color:var(--white);color:var(--white)}
+  .rv-btn.yes{border-color:var(--keep);color:var(--keep)} .rv-btn.yes:hover{background:var(--keep);color:#0b0c0d}
+  .rv-btn.no{border-color:var(--junk);color:var(--junk)} .rv-btn.no:hover{background:var(--junk);color:#0b0c0d}
+  .rv-btn.on{background:var(--white);color:#0b0c0d;border-color:var(--white)}
+  .rv-btn.small{min-width:0;padding:7px 12px;font-size:11px}
+  .rv-btn:disabled{opacity:.4;cursor:default}
+  .rv-hint{color:var(--dim);font-size:11.5px;padding:0 14px 12px}
+
+  .rv-dis{border-top:1px solid var(--line);padding:14px;display:none}
+  .rv-dis.open{display:block}
+  .rv-q{color:var(--white);font-size:14px;margin:0 0 8px}
+  .rv-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .rv-chip{font-size:12.5px;padding:7px 11px;border:1px solid var(--line);background:transparent;color:var(--mut);cursor:pointer}
+  .rv-chip:hover{border-color:var(--line-strong);color:var(--ink)}
+  .rv-chip.on{border-color:var(--gold);color:var(--gold)}
+  .rv-note{width:100%;min-height:70px;padding:9px 10px;font:inherit;font-size:13.5px;background:#0d0f10;color:var(--ink);border:1px solid var(--line);resize:vertical;margin-bottom:12px}
+
+  .rv-done{border:1px solid var(--line);background:var(--panel);padding:22px 16px;text-align:center;line-height:1.6}
+  .rv-done p{color:var(--mut);margin-bottom:12px}
+
+  .rv-hist{margin-top:26px}
+  .rv-hist h2{margin-bottom:10px}
+  .rv-hrow{display:grid;grid-template-columns:1fr auto;gap:8px 12px;border-top:1px solid var(--line);padding:10px 0;font-size:13px;line-height:1.5}
+  .rv-hrow .rv-hn{color:var(--white)}
+  .rv-hrow .rv-hm{color:var(--mut)}
+  .rv-hrow .rv-hnote{color:var(--ink);grid-column:1/-1}
+  .rv-empty{color:var(--mut);font-size:13px}
+
+  @media(max-width:700px){
+    .rv-pieces.two{grid-template-columns:1fr}
+    .rv-pieces.two .rv-p+.rv-p{border-left:0;border-top:1px solid var(--line)}
+    .rv-btn{flex:1;min-width:0}
+  }
+</style>
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+<div id="gbanner"></div>
+<main class="page">
+<h1 class="disp">Armor <span>Review</span></h1>
+<p class="sub">The engine shows you what it decided and why. Tap <b>Agree</b> or <b>Disagree</b>, and when you disagree, say what's wrong. Nothing here changes your account: answers are only saved for Claude to work out the rules you actually use. New drops always come first.</p>
+
+<div id="msg"></div>
+<div class="rv-bar" id="bar" hidden>
+  <span><span class="rv-k">Card</span> <b id="pos">0 / 0</b></span>
+  <span><span class="rv-k">Answered</span> <b id="nAns">0</b></span>
+  <span><span class="rv-k">Agree</span> <b id="nYes">0</b></span>
+  <span><span class="rv-k">Disagree</span> <b id="nNo">0</b></span>
+  <span class="rv-sp"></span>
+  <button class="rv-btn small" id="undo" disabled title="Take back your last answer">Undo last</button>
+</div>
+<div id="stage"><p class="rv-empty">Loading your armor…</p></div>
+
+<section class="rv-hist">
+  <h2>What you've told the engine</h2>
+  <div id="hist"><p class="rv-empty">Nothing yet.</p></div>
+</section>
+</main>
+<script src="/banner.js"></script>
+<script>
+const BN='https://www.bungie.net';
+const STATS=[['w','Weapons'],['h','Health'],['c','Class'],['g','Grenade'],['s','Super'],['m','Melee']];
+const VLABEL={keep:'Keep',junk:'Junk',review:'Review',oos:'Out of scope'};
+const LOC={vault:'in the vault',char:'on a character',equipped:'equipped',postmaster:'in the postmaster'};
+const CHIPS=['I use it in a build','Its stats are better than the engine thinks','The set bonus matters to me',
+  'Wrong stats for that exotic','I don\'t use that exotic','I do use that exotic','Too many kept like this',
+  'Tier is too low to keep','This class should be judged too','The other piece is worse'];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function loadStore(key){
+  try{ if(window.storage){ const r=await window.storage.get(key); if(r&&r.value) return JSON.parse(r.value); } }catch(e){}
+  try{ const s=localStorage.getItem(key); if(s) return JSON.parse(s); }catch(e){}
+  return null;
+}
+async function post(url,body){
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>null);
+  if(!r.ok||!d) throw new Error((d&&d.error)||('HTTP '+r.status));
+  if(d.error) throw new Error(d.error);
+  return d;
+}
+
+let Q=[],idx=0,ratings={},done=[],prog={answered:0,agree:0,disagree:0},sel={want:null,chips:new Set()};
+
+function pieceHtml(p,cap,other){
+  const max=Math.max(40,...STATS.map(([k])=>p.s[k]||0));
+  const rows=STATS.map(([k,n])=>{
+    const v=p.s[k]||0, o=other?(other.s[k]||0):null;
+    const cls=o==null||o===v?'':(v>o?' up':' dn');
+    const fav=(k===toKey(p.a,0)||k===toKey(p.a,1))?' fav':'';
+    return `<span class="rv-sn${fav}">${n}</span><span class="rv-track"><span class="rv-fill" style="width:${Math.round(v/max*100)}%;display:block"></span></span><span class="rv-sv${cls}">${v}</span>`;
+  }).join('');
+  const tag=p.tag?` · DIM tag <b>${esc(p.tag)}</b>`:'';
+  const lo=p.lo?` · in <b>${p.lo}</b> DIM loadout${p.lo>1?'s':''}`:'';
+  return `<div class="rv-p">
+    ${cap?`<div class="rv-cap">${esc(cap)}</div>`:''}
+    <div class="rv-head">
+      <div class="rv-ico${p.x?' ex':''}">${p.icon?`<img src="${BN}${esc(p.icon)}" alt="">`:''}</div>
+      <div><div class="rv-nm">${esc(p.n)}</div>
+        <div class="rv-meta"><b>${esc(p.cls)}</b> · ${esc(p.slot)}${p.sb?` · <b>${esc(p.sb)}</b>`:''} · ${p.x?'Exotic':'Legendary'} · Tier <b>${p.t||'2.0'}</b><br>
+        ${esc(p.a)} / ${esc(p.ter)} · ${esc(LOC[p.loc]||p.loc||'')}${tag}${lo}</div></div>
+    </div>
+    <div class="rv-stats">${rows}</div>
+    <div class="rv-tot">Total base stats <b>${p.tot}</b>${other?` (vs ${other.tot})`:''}</div>
+  </div>`;
+}
+// archetype -> its two primary stats, so they read gold on the card
+// same pairs as ARCH_BY_PAIR in vault-verdict.js
+const ARCH=Object.fromEntries(Object.entries({sm:'Paragon',gs:'Grenadier',cw:'Specialist',mh:'Brawler',hc:'Bulwark',wg:'Gunner',
+  ws:'Powerhouse',sh:'Colossus',gc:'Demolitionist',cm:'Reaver',hg:'Siegebreaker',mw:'Skirmisher'}).map(([p,n])=>[n,[p[0],p[1]]]));
+const toKey=(a,i)=>(ARCH[a]||[])[i];
+
+function render(){
+  const st=document.getElementById('stage');
+  document.getElementById('bar').hidden=false;
+  document.getElementById('nAns').textContent=prog.answered;
+  document.getElementById('nYes').textContent=prog.agree;
+  document.getElementById('nNo').textContent=prog.disagree;
+  document.getElementById('undo').disabled=!done.length;
+  document.getElementById('pos').textContent=Math.min(idx+1,Q.length)+' / '+Q.length;
+  if(idx>=Q.length){
+    st.innerHTML=`<div class="rv-done"><p>${Q.length?'That\'s this batch done — thank you.':'Nothing left to review right now.'}
+      ${Q.length?'':'New drops will show up here as soon as you get them.'}</p>
+      <button class="rv-btn yes" id="more">Load another batch</button></div>`;
+    document.getElementById('more').onclick=()=>load();
+    return;
+  }
+  const c=Q[idx];
+  const flags=[c.fresh?'<span class="rv-flag new">New drop</span>':'',
+    c.changed?'<span class="rv-flag chg">Engine changed its mind</span>':'',
+    c.close?'<span class="rv-flag close">Close call</span>':''].join('');
+  const two=!!c.vs;
+  const score=c.mine!=null&&c.theirs!=null?` <span class="rv-k">score ${c.mine} vs ${c.theirs}</span>`:'';
+  const prev=c.changed&&c.prev?`<div class="rv-prev">Last time the engine said <b>${esc(VLABEL[c.prev.engine.v]||c.prev.engine.v)}</b> and you ${c.prev.answer==='agree'?'agreed':c.prev.answer==='skip'?'skipped it':'disagreed'+(c.prev.want?' (you wanted '+esc(c.prev.want)+')':'')}.</div>`:'';
+  st.innerHTML=`<div class="rv-card">
+    ${flags?`<div class="rv-flags">${flags}</div>`:''}
+    <div class="rv-pieces${two?' two':''}">
+      ${pieceHtml(c.piece,two?'This piece':'',c.vs)}
+      ${two?pieceHtml(c.vs,c.v==='junk'?'Kept instead':'Compared against',c.piece):''}
+    </div>
+    <div class="rv-verdict"><span class="rv-v ${esc(c.v)}">${esc(VLABEL[c.v]||c.v)}</span>${score}
+      <div class="rv-why">${esc(c.why)}</div>${prev}</div>
+    <div class="rv-act">
+      <button class="rv-btn yes" id="bYes">Agree</button>
+      <button class="rv-btn no" id="bNo">Disagree</button>
+      <button class="rv-btn" id="bSkip">Not sure / skip</button>
+    </div>
+    <div class="rv-hint">Keys: A agree · D disagree · S skip</div>
+    <div class="rv-dis" id="dis">
+      <p class="rv-q">What should it be?</p>
+      <div class="rv-row" id="wantRow">
+        ${['keep','junk','unsure'].map(w=>`<button class="rv-btn small" data-want="${w}">${w==='unsure'?'Not sure':w==='keep'?'Keep it':'Junk it'}</button>`).join('')}
+      </div>
+      <p class="rv-q">Why? Tap any that fit.</p>
+      <div class="rv-row" id="chipRow">${CHIPS.map(t=>`<button class="rv-chip" data-chip="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      <p class="rv-q">In your own words (optional) — even a few words help.</p>
+      <textarea class="rv-note" id="note" placeholder="e.g. I run this with Starfire for grenade spam, Techsec 4pc"></textarea>
+      <div class="rv-row"><button class="rv-btn no" id="bSave">Save and next</button><button class="rv-btn small" id="bCancel">Cancel</button></div>
+    </div>
+  </div>`;
+  sel={want:c.v==='keep'?'junk':c.v==='junk'?'keep':null,chips:new Set()};
+  paintSel();
+  document.getElementById('bYes').onclick=()=>answer('agree');
+  document.getElementById('bSkip').onclick=()=>answer('skip');
+  document.getElementById('bNo').onclick=()=>{document.getElementById('dis').classList.add('open');document.getElementById('note').focus({preventScroll:true});};
+  document.getElementById('bCancel').onclick=()=>document.getElementById('dis').classList.remove('open');
+  document.getElementById('bSave').onclick=()=>answer('disagree');
+  document.querySelectorAll('[data-want]').forEach(b=>b.onclick=()=>{sel.want=b.dataset.want;paintSel();});
+  document.querySelectorAll('[data-chip]').forEach(b=>b.onclick=()=>{const t=b.dataset.chip;sel.chips.has(t)?sel.chips.delete(t):sel.chips.add(t);paintSel();});
+}
+function paintSel(){
+  document.querySelectorAll('[data-want]').forEach(b=>b.classList.toggle('on',b.dataset.want===sel.want));
+  document.querySelectorAll('[data-chip]').forEach(b=>b.classList.toggle('on',sel.chips.has(b.dataset.chip)));
+}
+async function answer(kind){
+  const c=Q[idx]; if(!c) return;
+  const body={id:c.piece.id,answer:kind,engine:{v:c.v,why:c.why},piece:c.piece,vs:c.vs};
+  if(kind==='disagree'){ body.want=sel.want; body.chips=[...sel.chips]; body.note=(document.getElementById('note').value||'').trim(); }
+  try{ await post('/api/armor/review/answer',body); }
+  catch(e){ showErr('Could not save that answer: '+e.message); return; }
+  done.push(c); idx++;
+  prog.answered++; if(kind==='agree') prog.agree++; if(kind==='disagree') prog.disagree++;
+  render(); loadHist();
+}
+async function undo(){
+  const c=done.pop(); if(!c) return;
+  try{ await post('/api/armor/review/answer',{id:c.piece.id,undo:true}); }
+  catch(e){ done.push(c); showErr('Could not undo: '+e.message); return; }
+  idx=Math.max(0,idx-1); prog.answered=Math.max(0,prog.answered-1);
+  await loadHist(true); render();
+}
+function showErr(t){ document.getElementById('msg').innerHTML=`<div class="rv-err">${esc(t)}</div>`; }
+async function loadHist(recount){
+  try{
+    const d=await (await fetch('/api/armor/review/answers')).json();
+    const list=d.answers||[];
+    if(recount){ prog={answered:list.length,agree:list.filter(a=>a.answer==='agree').length,disagree:list.filter(a=>a.answer==='disagree').length}; }
+    const dis=list.filter(a=>a.answer==='disagree');
+    const h=document.getElementById('hist');
+    if(!dis.length){ h.innerHTML=`<p class="rv-empty">${list.length?`You agreed with or skipped all ${list.length} so far.`:'Nothing yet.'}</p>`; return; }
+    h.innerHTML=dis.map(a=>`<div class="rv-hrow">
+      <div><span class="rv-hn">${esc(a.piece?.n||a.id)}</span> <span class="rv-hm">${esc(a.piece?.cls||'')} ${esc(a.piece?.slot||'')}${a.piece?.sb?' · '+esc(a.piece.sb):''}</span><br>
+      <span class="rv-hm">Engine said <b>${esc(VLABEL[a.engine?.v]||a.engine?.v||'?')}</b> → you said <b>${esc(a.want||'not sure')}</b>${a.chips?.length?' · '+a.chips.map(esc).join(' · '):''}</span></div>
+      <button class="rv-btn small" data-forget="${esc(a.id)}" title="Remove this answer">Remove</button>
+      ${a.note?`<div class="rv-hnote">“${esc(a.note)}”</div>`:''}
+    </div>`).join('');
+    h.querySelectorAll('[data-forget]').forEach(b=>b.onclick=async()=>{
+      try{ await post('/api/armor/review/answer',{id:b.dataset.forget,undo:true}); await loadHist(true); render(); }
+      catch(e){ showErr('Could not remove: '+e.message); }
+    });
+  }catch(e){}
+}
+async function load(){
+  document.getElementById('stage').innerHTML='<p class="rv-empty">Loading your armor…</p>';
+  try{
+    ratings=(await loadStore('vv-ratings'))||{};
+    const d=await post('/api/armor/review',{ratings});
+    if(!Array.isArray(d.queue)) throw new Error('this needs the new server code');
+    Q=d.queue; idx=0; done=[]; prog=d.progress||prog;
+    const m=document.getElementById('msg');
+    m.innerHTML=!d.ratedSets?`<div class="rv-warn">No set ratings reached the engine, so almost everything will read "out of scope". Open <a href="/">Armor Vault</a> once in this same browser (that's where your set ratings live), then come back.</div>`:'';
+    render(); loadHist();
+  }catch(e){ showErr('Could not load the review: '+e.message); document.getElementById('stage').innerHTML=''; }
+}
+document.getElementById('undo').onclick=undo;
+document.addEventListener('keydown',ev=>{
+  if(ev.target.closest('textarea,input')||ev.ctrlKey||ev.metaKey||ev.altKey) return;
+  const k=ev.key.toLowerCase();
+  if(!document.getElementById('bYes')) return;
+  if(k==='a') answer('agree'); else if(k==='s') answer('skip');
+  else if(k==='d') document.getElementById('bNo').click();
+});
+load();
+</script>
+</body>
+</html>

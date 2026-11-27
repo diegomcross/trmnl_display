@@ -221,3 +221,24 @@ chose:
 
 > "something else you have to fix. App is crashing instead of staying live all the time. And cmd
 > window stay open instead of disappearing from my taskbar"
+
+---
+
+**2026-11-27** — on why the engine still isn't right:
+
+> "the armor auto manager is still not working as I envisioned and I think it's because I'm
+> limited to expressing how I want it to work. How could you help me?"
+
+---
+
+**2026-11-27** — on whether teaching by example covers new loot:
+
+> "I like the idea, but Destiny 2 is a looter shooter game, will this teach for new drops?"
+
+---
+
+**2026-11-27** — on game updates, and the go-ahead:
+
+> "Now new update is expected for the next 12 months, I believe. Build review page."
+
+(Read as "No new update". Quoted as typed.)

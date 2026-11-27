@@ -466,3 +466,20 @@ Two more the same day, while the preview was being built:
   return): replaceability guard (never auto-junk raid/Trials/adept copies);
   gentler dupe rule (60–79% dupes left untagged).
 - 2026-07-16 picker: Diego ticked "Something else" with no text — still unanswered.
+
+## 9. Armor Review — teach the engine by example (2026-11-27)
+
+- **He can't spell the rules out, so show him decisions instead** (verbatim): *"the armor auto
+  manager is still not working as I envisioned and I think it's because I'm limited to expressing
+  how I want it to work."* He picked the review page: real verdicts from his vault, Agree /
+  Disagree, and on Disagree what it should be plus reason chips and a note. **Do not ask him to
+  write a spec again.** Derive the rules from `armor-review.json`, then confirm each one back to him
+  in ONE plain sentence before changing the engine.
+- **It must cover new drops** (verbatim): *"Destiny 2 is a looter shooter game, will this teach for
+  new drops?"* Answers become GENERAL rules in the engine, never per-piece overrides. New drops
+  (ids missing from the snapshot taken when the review started) always come first in the queue,
+  and a piece he answered comes back if the engine later changes its verdict on it.
+- **No game update expected for ~12 months** (2026-11-27, his belief): the set and exotic list is
+  stable, so rules learned now should hold. Re-check if a season drops anyway.
+- **The review never touches the account.** It writes only `armor-review.json`. Apply stays his
+  button; the review does not change verdicts by itself.

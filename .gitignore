@@ -78,3 +78,6 @@ armor-apply-history.json
 armor-apply-history.json.bak
 watchdog.log
 watchdog.log.old
+# Armor Review answers (Diego's teach-by-example feedback, 2026-11-27) — his data, never committed
+armor-review.json
+armor-review.json.bak

@@ -7,7 +7,7 @@
   if (!el) return;
   const BN = 'https://www.bungie.net';
   const PAGES = [
-    ['/', 'Armor Vault'], ['/vault', 'Weapon Vault'], ['/weapons', 'Weapon Watch'], ['/builds', 'Builds'],
+    ['/', 'Armor Vault'], ['/review', 'Armor Review'], ['/vault', 'Weapon Vault'], ['/weapons', 'Weapon Watch'], ['/builds', 'Builds'],
     ['/fashion', 'Fashion'], ['/perks', 'Perk Finder'], ['/drops', 'New Drops'], ['/auto', 'Auto-Manager'], ['/artifacts', 'Artifacts'], ['/settings', 'Settings'],
   ];
   const path = location.pathname.replace(/\/+$/, '') || '/';

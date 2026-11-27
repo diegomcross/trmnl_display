@@ -1938,7 +1938,8 @@ function armorDeclutter(items, ratings) {
     .map(([name, r]) => ({ name, want: r === '4pc' ? 4 : 2 }));
 
   const verdicts = {};   // instanceId -> {v, why}
-  const say = (id, v, why) => { verdicts[id] = { v, why }; };
+  // extra = {vs, mine, theirs} when a piece lost a head-to-head — read by the Armor Review page
+  const say = (id, v, why, extra) => { verdicts[id] = { v, why, ...extra }; };
 
   // Armor 2.0 legacy and pieces Diego junked himself are settled before anything else
   // (DIEGO_RULES §4 — never regress these two).
@@ -2033,7 +2034,8 @@ function armorDeclutter(items, ratings) {
     const favMath = favs.map((k, ix) => `${STATN_B[k]} ${working.s[k] || 0}×${FAVW3[ix]}`).join(' + ');
     say(working.id, 'keep', `${copies.length > 1 ? `Best of ${copies.length} copies` : 'Only copy'} — ${favMath} = ${favScoreOf(working, favs)}.`);
     for (const c of ranked.slice(1)) {
-      say(c.id, 'junk', `Outclassed copy — ${favScoreOf(c, favs)} vs ${favScoreOf(working, favs)} on the keeper.`);
+      say(c.id, 'junk', `Outclassed copy — ${favScoreOf(c, favs)} vs ${favScoreOf(working, favs)} on the keeper.`,
+        { vs: working.id, mine: favScoreOf(c, favs), theirs: favScoreOf(working, favs) });
     }
 
 
@@ -2156,19 +2158,20 @@ function armorDeclutter(items, ratings) {
       continue;
     }
     const w = winners.get(`${it.cls}|${it.slot}|${it.sb}`);
-    let why;
+    let why, extra;
     if (w) {
       const mine = Math.round(pieceScoreB(it, w.W)), theirs = Math.round(pieceScoreB(w.piece, w.W));
       why = `Beaten in ${it.sb} ${it.slot} by ${w.piece.n} (T${w.piece.t}, ${w.piece.tot} base) — ${mine} vs ${theirs} on ${w.label}'s priorities.`;
+      extra = { vs: w.piece.id, mine, theirs };
     } else {
       why = anyStarred
         ? `Unneeded duplicate — no exotic's build wants a ${it.sb} ${it.slot}, starred or not.`
         : `No build target picked a ${it.sb} ${it.slot} — nothing in your watched builds or rated sets needs this piece.`;
     }
-    if (it.tag === 'favorite') say(it.id, 'review', why + ' Kept from junk: you tagged it favorite.');
-    else if (it.lo > 0) say(it.id, 'review', why + ` Kept from junk: in ${it.lo} DIM loadout${it.lo > 1 ? 's' : ''}.`);
-    else if ((lastOfSlot[`${it.cls}|${it.slot}`] || 0) <= 1) say(it.id, 'review', why + ' Kept from junk: your last legendary in this slot.');
-    else say(it.id, 'junk', why);
+    if (it.tag === 'favorite') say(it.id, 'review', why + ' Kept from junk: you tagged it favorite.', extra);
+    else if (it.lo > 0) say(it.id, 'review', why + ` Kept from junk: in ${it.lo} DIM loadout${it.lo > 1 ? 's' : ''}.`, extra);
+    else if ((lastOfSlot[`${it.cls}|${it.slot}`] || 0) <= 1) say(it.id, 'review', why + ' Kept from junk: your last legendary in this slot.', extra);
+    else say(it.id, 'junk', why, extra);
   }
 
   // LAST-EXOTIC GUARANTEE. Whatever route a verdict took — his own DIM junk tag, the Armor 2.0
@@ -2185,7 +2188,7 @@ function armorDeclutter(items, ratings) {
   for (const [, copies] of exoByName) {
     if (!copies.every((c) => verdicts[c.id] && verdicts[c.id].v === 'junk')) continue;
     const best = copies.slice().sort((a, b) => b.t - a.t || b.tot - a.tot)[0];
-    verdicts[best.id] = { v: 'review', why: `${verdicts[best.id].why} Kept from junk: it is the last copy of this exotic you own.` };
+    verdicts[best.id] = { ...verdicts[best.id], v: 'review', why: `${verdicts[best.id].why} Kept from junk: it is the last copy of this exotic you own.` };
   }
 
   // Anything on a character is never presented as junk. applyArmorDeclutter() already refuses to
@@ -2195,7 +2198,7 @@ function armorDeclutter(items, ratings) {
   for (const it of items) {
     const v = verdicts[it.id];
     if (v && v.v === 'junk' && it.loc === 'equipped') {
-      verdicts[it.id] = { v: 'review', why: v.why + ' Kept from junk: you have it equipped.' };
+      verdicts[it.id] = { ...v, v: 'review', why: v.why + ' Kept from junk: you have it equipped.' };
     }
   }
 
@@ -2215,6 +2218,72 @@ function armorDeclutter(items, ratings) {
     unstarredReusedOnly: report.filter((r) => r.reusedOnly && r.starred === false).length,
     exoticCount: report.length, tunedCount: report.filter((r) => !r.untuned).length, usingWatched,
     ratedSets: ratedSets.map((s) => s.name), verdicts, exotics: report, perClass,
+  };
+}
+
+// ---------- Armor Review: teach the engine by example (Diego 2026-11-27) ----------
+// Diego: "the armor auto manager is still not working as I envisioned and I think it's because I'm
+// limited to expressing how I want it to work." So instead of him describing rules, this shows him
+// real verdicts and records agree / disagree + why. It NEVER writes to Bungie or DIM: the only
+// file it writes is armor-review.json, which Claude reads to work out the rules he actually uses.
+// New drops (ids absent from the snapshot taken when the review started) always come first, so
+// learned rules get checked against gear nobody had looked at yet.
+const ARMOR_REVIEW_FILE = path.join(__dirname, 'armor-review.json');
+function loadArmorReview() {
+  const r = loadJson(ARMOR_REVIEW_FILE);
+  return { v: 1, startedAt: r.startedAt || 0, seenIds: r.seenIds || null, ratings: r.ratings || {},
+           answers: r.answers || {}, log: Array.isArray(r.log) ? r.log : [] };
+}
+const saveArmorReview = (r) => saveJsonSafe(ARMOR_REVIEW_FILE, r);
+
+const REVIEW_BATCH = { fresh: 12, changed: 6, close: 6, keep: 5, junk: 5, oos: 2 };
+function reviewPiece(it) {
+  return it && { id: it.id, n: it.n, icon: it.icon, x: it.x, t: it.t, cls: it.cls, slot: it.slot, sb: it.sb,
+                 a: it.a, ter: it.ter, s: it.s, tot: it.tot, loc: it.loc, tag: it.tag, lo: it.lo, tune: it.tune };
+}
+// stable per-day order, so reloading the page mid-session doesn't reshuffle the cards
+function reviewOrder(id, day) {
+  let h = 2166136261;
+  for (const ch of id + '|' + day) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+function buildReviewQueue(items, dec, store) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const day = new Date().toISOString().slice(0, 10);
+  const seen = store.seenIds ? new Set(store.seenIds) : null;
+  const buckets = { fresh: [], changed: [], close: [], keep: [], junk: [], oos: [] };
+  for (const it of items) {
+    const v = dec.verdicts[it.id];
+    if (!v) continue;
+    const prev = store.answers[it.id];
+    const card = { piece: reviewPiece(it), v: v.v, why: v.why, fresh: !!(seen && !seen.has(it.id)),
+                   vs: v.vs ? reviewPiece(byId.get(v.vs)) : null, mine: v.mine ?? null, theirs: v.theirs ?? null,
+                   order: reviewOrder(it.id, day) };
+    if (prev) {
+      // answered already — ask again only if the engine has since changed its mind
+      if (prev.engine && prev.engine.v !== v.v) buckets.changed.push({ ...card, changed: true, prev });
+      continue;
+    }
+    if (card.fresh) { buckets.fresh.push(card); continue; }
+    const closeCall = v.v === 'review'
+      || (v.v === 'junk' && card.theirs > 0 && (card.theirs - card.mine) / card.theirs <= 0.05);
+    if (closeCall) buckets.close.push({ ...card, close: true });
+    else if (buckets[v.v]) buckets[v.v].push(card);
+  }
+  for (const b of Object.values(buckets)) b.sort((a, c) => a.order - c.order);
+  const queue = [];
+  for (const [k, n] of Object.entries(REVIEW_BATCH)) queue.push(...buckets[k].slice(0, n));
+  const want = Object.values(REVIEW_BATCH).reduce((a, b) => a + b, 0);
+  // top up a short batch with the cards that teach the most; out-of-scope ones go last
+  const rest = ['fresh', 'changed', 'close', 'junk', 'keep', 'oos'].flatMap((k) => buckets[k].slice(REVIEW_BATCH[k]));
+  if (queue.length < want) queue.push(...rest.slice(0, want - queue.length));
+  const answers = Object.values(store.answers);
+  return {
+    queue: queue.map(({ order, ...c }) => c),
+    left: Object.values(buckets).reduce((a, b) => a + b.length, 0),
+    progress: { answered: answers.length, agree: answers.filter((a) => a.answer === 'agree').length,
+                disagree: answers.filter((a) => a.answer === 'disagree').length },
+    startedAt: store.startedAt, ratedSets: dec.ratedSets.length,
   };
 }
 
@@ -2713,6 +2782,48 @@ async function main() {
       // Apply the verdicts to the live account: keep → DIM 'keep' + LOCKED in-game,
       // junk → DIM 'junk' + UNLOCKED so it can be dismantled (Diego 2026-08-15). Live writes
       // only when the caller sends dryRun:false — the UI sends that only from a confirm dialog.
+      // Armor Review (teach-by-example). Writes ONLY armor-review.json — never Bungie, never DIM.
+      // MUST stay above /api/armor, which is a startsWith prefix of these.
+      if (req.url.startsWith('/api/armor/review/answers')) {
+        const store = loadArmorReview();
+        return json({ answers: Object.values(store.answers).sort((a, b) => b.at - a.at), startedAt: store.startedAt });
+      }
+      if (req.url.startsWith('/api/armor/review/answer') && req.method === 'POST') {
+        const b = JSON.parse(await readBody(req) || '{}');
+        const store = loadArmorReview();
+        if (!b.id || typeof b.id !== 'string') return json({ ok: false, error: 'missing id' });
+        if (b.undo) {
+          delete store.answers[b.id];
+          store.log.push({ at: Date.now(), id: b.id, undo: true });
+        } else {
+          if (!['agree', 'disagree', 'skip'].includes(b.answer)) return json({ ok: false, error: 'bad answer' });
+          const a = {
+            at: Date.now(), id: b.id, answer: b.answer,
+            want: ['keep', 'junk', 'unsure'].includes(b.want) ? b.want : null,
+            chips: Array.isArray(b.chips) ? b.chips.filter((c) => typeof c === 'string').slice(0, 12).map((c) => c.slice(0, 80)) : [],
+            note: typeof b.note === 'string' ? b.note.slice(0, 2000) : '',
+            engine: b.engine && typeof b.engine === 'object' ? { v: String(b.engine.v || ''), why: String(b.engine.why || '').slice(0, 1000) } : null,
+            piece: b.piece && typeof b.piece === 'object' ? b.piece : null,
+            vs: b.vs && typeof b.vs === 'object' ? b.vs : null,
+          };
+          store.answers[b.id] = a;
+          store.log.push(a);
+        }
+        saveArmorReview(store);
+        return json({ ok: true });
+      }
+      if (req.url.startsWith('/api/armor/review') && req.method === 'POST') {
+        const b = JSON.parse(await readBody(req) || '{}');
+        if (!cache || b.fresh || Date.now() - aFetchedAt > SNAPSHOT_TTL) { cache = await fetchArmor(e); aFetchedAt = Date.now(); }
+        const store = loadArmorReview();
+        let dirty = false;
+        // his set ratings live in his browser; keep the latest copy so the review can also run
+        // from a phone, and so Claude can re-run the engine with his real ratings
+        if (b.ratings && Object.keys(b.ratings).length) { store.ratings = b.ratings; dirty = true; }
+        if (!store.seenIds) { store.seenIds = cache.items.map((i) => i.id); store.startedAt = Date.now(); dirty = true; }
+        if (dirty) saveArmorReview(store);
+        return json(buildReviewQueue(cache.items, armorDeclutter(cache.items, store.ratings), store));
+      }
       if (req.url.startsWith('/api/armor/declutter/apply') && req.method === 'POST') {
         const body = JSON.parse(await readBody(req) || '{}');
         cache = await fetchArmor(e); aFetchedAt = Date.now();      // always act on FRESH state
@@ -3085,7 +3196,7 @@ async function main() {
         ['/setup', 'setup.html'], ['/weapons', 'weapon-watch.html'], ['/vault', 'weapon-vault.html'],
         ['/perks', 'perk-finder.html'], ['/drops', 'weapon-drops.html'], ['/builds', 'builds.html'],
         ['/auto', 'auto-manager.html'], ['/settings', 'settings.html'], ['/fashion', 'fashion.html'],
-        ['/artifacts', 'artifacts.html'],
+        ['/artifacts', 'artifacts.html'], ['/review', 'armor-review.html'],
       ];
       const page = (PAGE_ROUTES.find(([p]) => req.url.startsWith(p)) || [])[1] || path.basename(HTML_FILE);
       return sendStatic(req, res, page, 'text/html; charset=utf-8', 'no-cache');

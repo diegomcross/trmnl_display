@@ -4,6 +4,25 @@
 > "What works now" and delete it here. Older dated entries live in
 > `docs/NEXT_PHASE_HISTORY.md` — history, not instructions.
 
+## Where we are (2026-11-27, later — Armor Review page shipped; waiting on Diego's answers)
+
+Diego can't describe the armor rules he wants (*"I'm limited to expressing how I want it to work"*),
+so `/review` now shows him the engine's real verdicts and records agree / disagree + why. Shipped,
+live, tested (HANDOFF "Armor Review"). **No answers yet** — the test answers were removed and
+`armor-review.json` holds only the new-drop snapshot (902 ids).
+
+**Next — once he has done a batch or two (do NOT start before there are answers):**
+1. Read `armor-review.json`. Re-run `armorDeclutter()` with its saved `ratings` to see what he saw.
+2. Group the disagreements by pattern: which `want`, which chips, which exotic, set, slot, tier and
+   archetype keep recurring. Look for one rule that explains a cluster, not a fix per piece.
+3. Say each candidate rule back to him in ONE plain sentence and get a yes before changing the
+   engine (DIEGO_RULES §9). Then change `armorDeclutter()`, re-run against his answers, and report
+   how many disagreements the new rule now agrees with — and that none of his agreements flipped.
+4. Pieces whose verdict changed come back to him automatically as "Engine changed its mind" cards.
+
+Open question to watch for: if most disagreements land on **out-of-scope** pieces (unrated sets,
+Hunter / Titan with no ★ exotic), the issue is scope, not scoring — raise that with him first.
+
 ## Where we are (2026-11-27 — full diagnosis + docs checked against the code)
 
 **Health, checked live:** both servers answer (3000 + 8787), launchers + watchdog running, the three
@@ -47,6 +66,10 @@ the code on 2026-11-27.
 3. **Armor Apply has never been pressed.** It is his button (CLAUDE.md rule 3); nothing to build.
 4. **2026-07-16: he ticked "Something else" in the scoring-fix picker without saying what.**
    **BLOCKED: awaiting Diego** — ask him.
+
+### In progress
+- **Armor engine matches his vision** — via the Armor Review page (see "Where we are, later" above).
+  Waiting on his answers.
 
 ### Diego's requests, not started
 5. **Armor declutter spec §9, the rest** (`docs/ARMOR_DECLUTTER_SPEC.md`): `armor-keeps.json`

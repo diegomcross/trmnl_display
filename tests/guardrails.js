@@ -262,6 +262,22 @@ async function fetchOk(url, ms) {
   has('vault-verdict.html', 'exofavs', 'exotic favorite-stat tuning persists (vv-exofavs)');
   has('vault-verdict.js', 'CURATED_SRC', 'set drop-location curated map still present (do not remove)');
 
+  // Armor Review (Diego 2026-11-27): teach the engine by example. It must stay read-only toward
+  // the account, and its routes must sit above the /api/armor prefix route or they never answer.
+  {
+    const src = read('vault-verdict.js') || '';
+    const fn = (src.match(/function buildReviewQueue[\s\S]*?\r?\n}\r?\n/) || [''])[0];
+    check('Armor Review queue never writes to Bungie or DIM',
+      !!fn && !/dimWriteTag|setLock|SetLockState|bungiePost|TransferItem/.test(fn));
+    const rv = src.indexOf("startsWith('/api/armor/review"), ar = src.indexOf("startsWith('/api/armor')");
+    check('Armor Review routes sit above the /api/armor prefix route', rv > 0 && ar > 0 && rv < ar);
+    has('vault-verdict.js', "['/review', 'armor-review.html']", 'Armor Review page is routed at /review');
+    has('banner.js', "['/review', 'Armor Review']", 'Armor Review tab is in the banner nav');
+    has('armor-review.html', "'/api/armor/review/answer'", 'Armor Review saves answers to its own endpoint');
+    hasNot('armor-review.html', /declutter\/apply|\/api\/lock|\/api\/tag'/, 'Armor Review page cannot reach any account-writing endpoint');
+    has('.gitignore', 'armor-review.json', "Diego's review answers are never committed");
+  }
+
   // -------------------------------------------------------------- perk lists (RULES sect 5)
   sect('Perk lists & Perk Finder');
   has('vault-verdict.js', /tt === 6\) continue; \/\/ skip exotics/, 'perk library skips exotic weapons');
@@ -276,7 +292,8 @@ async function fetchOk(url, ms) {
   // --------------------------------------------------------------------- UI (RULES sect 6)
   sect('UI — BrayTech look & locked behaviors');
   const ALL_PAGES = ['vault-verdict.html', 'weapon-watch.html', 'weapon-vault.html', 'weapon-drops.html',
-    'perk-finder.html', 'fashion.html', 'auto-manager.html', 'settings.html', 'artifacts.html', 'builds.html'];
+    'perk-finder.html', 'fashion.html', 'auto-manager.html', 'settings.html', 'artifacts.html', 'builds.html',
+    'armor-review.html'];
   for (const f of ALL_PAGES) {
     check(f + ' has shared banner + theme', count(f, 'banner.js') >= 1 && count(f, 'theme.css') >= 1);
   }
@@ -483,7 +500,7 @@ async function fetchOk(url, ms) {
       } catch (e) { bad('/api/account reachable', String(e).slice(0, 80)); }
       for (const [route, marker] of [['/', 'banner.js'], ['/weapons', 'banner.js'], ['/vault', 'banner.js'],
       ['/drops', 'banner.js'], ['/perks', 'banner.js'], ['/fashion', 'banner.js'], ['/auto', 'banner.js'],
-      ['/settings', 'banner.js'], ['/artifacts', 'banner.js'], ['/builds', 'banner.js']]) {
+      ['/settings', 'banner.js'], ['/artifacts', 'banner.js'], ['/builds', 'banner.js'], ['/review', 'banner.js']]) {
         try {
           const r = await fetchOk('http://127.0.0.1:8787' + route, 8000);
           const body = await r.text();

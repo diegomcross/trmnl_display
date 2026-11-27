@@ -112,6 +112,8 @@ Core priorities, in his words:
 | `builds.html` | **Build Crafter** (served at `/builds`, in the banner nav): DIM-like loadout maker with stat goals + upgrade watching. Build list (super/exotic icons, prio summary, champion totals vs mins, upgrade chips), full editor (class tabs → element chips → ability/aspect/fragment icon grids with official Bungie art + perktip hover → owned-exotic anchor picker → drag-to-order stat priorities with min/max 0-200), per-build suggestions panel (champion 5-piece strip + explained swap suggestions + tuning notes), DIM-loadout import button. Data: `/api/builds*`, `/api/subclass-catalog`, `/api/armor`. |
 | `exotics.json` | Gitignored: **exotic tuning, server-side** (2026-08-15, moved off browser localStorage `vv-exofavs`). `{v:1, at, exotics:{ "<exotic name>": {favs:[≤3 stat keys], floor:number|null, fav:bool} }}` — `favs` = the ordered favorite stats (3/2/1 weighting), `floor` = per-exotic stat-floor override (null inherits `thr.statFloor`), `fav` = one of Diego's **7 favorite exotics** (hard-capped server-side). GET/POST `/api/exotics`. `VV_EXOTICS_FILE` env var redirects it for isolated tests. |
 | `docs/ARMOR_DECLUTTER_SPEC.md` | **Diego's own spec** for the build-driven armor keep/junk engine (written by him 2026-08-15). Supersedes NEXT_PHASE's FINAL MODEL where they disagree. §9 is the build order — steps 1-4 are shipped, 5-8 are not. |
+| `armor-review.html` | **Armor Review** (served at `/review`, "Armor Review" tab, 2026-11-27): teach the armor engine by example. One card at a time: the piece (and the piece it lost to, side by side), the engine's verdict and its reason; Diego taps Agree / Disagree / Skip, and on Disagree picks what it should be + reason chips + a note. Undo, and a list of everything he disagreed with. Never writes to Bungie or DIM. |
+| `armor-review.json` | Gitignored: his review answers `{startedAt, seenIds, ratings, answers:{id:{answer,want,chips,note,engine,piece,vs}}, log}`. `seenIds` = every armor id when the review started (anything not in it is a new drop). `ratings` = the latest copy of his browser's `vv-ratings`, so the engine can be re-run with his real ratings. **This is the input for working out his rules.** |
 | `CHECK.cmd` | Double-clickable wrapper for `node tests/guardrails.js`: verifies every locked rule is still implemented. Read-only — never writes to Bungie/DIM, never restarts servers. |
 | `tests/guardrails.js` | The rule-lock test suite (266 checks on 2026-11-27): static code/doc checks plus GET-only checks against the live 8787/3000 servers. `--where` prints LOCAL vs CLOUD session. |
 | `find-orders.js`, `probe-vendor.js`, `resolve.js` | **One-off 2026-06 diagnostics** used to discover where Orders live (bucket `635141261`). Not used by either server; kept for reference. |
@@ -129,6 +131,28 @@ Core priorities, in his words:
 ---
 
 ## What works now (current state)
+
+- **Armor Review — teach the engine by example (2026-11-27, `/review`).** Diego: *"I'm limited to
+  expressing how I want it to work."* So the app shows him real verdicts and records his reaction.
+  - `POST /api/armor/review {ratings}` runs `armorDeclutter()` unchanged and returns a batch of 36
+    from `buildReviewQueue()`: up to 12 **new drops**, 6 **changed** (answered before, engine's verdict
+    has since changed), 6 **close calls** (`review` verdicts, or junk that lost by ≤5%), 5 keeps,
+    5 junk, 2 out-of-scope. A short batch is topped up in that order, with out-of-scope last. The
+    order is stable for the day (FNV hash of id + date), so reloading doesn't reshuffle.
+    First call snapshots every armor id into `seenIds`; anything not in it is a new drop.
+  - `POST /api/armor/review/answer {id, answer:'agree'|'disagree'|'skip', want, chips, note, engine,
+    piece, vs}` or `{id, undo:true}`; `GET /api/armor/review/answers`. All three write only
+    `armor-review.json` (`.bak` alongside). The routes sit above the `/api/armor` prefix route.
+  - Engine change (additive, verdicts unchanged): `say()` takes an optional 4th arg, so a piece that
+    lost a head-to-head carries `{vs, mine, theirs}` (the winning piece's id and both scores).
+    Proven on the live vault: all 902 verdicts byte-identical before and after; 98 now carry `vs`.
+  - Set ratings still live in the browser (`vv-ratings`); the page sends them and the server keeps
+    the latest non-empty copy in `armor-review.json`. With none, the page says to open Armor Vault
+    in the same browser first.
+  - Verified in headless Edge with real clicks on a cold load: agree, disagree + want + chip + note,
+    undo, history list, active tab, 0 console errors, no horizontal scroll at 1440 or 390 px.
+    `tests/guardrails.js` 280 / 0, including checks that the review can't reach an
+    account-writing endpoint.
 
 - **Build-driven armor declutter — READ-ONLY PREVIEW (2026-08-15, spec §9 steps 1-4 of 8).**
   **How keeps are decided (2026-08-27, matching Diego’s own description of the model):**
