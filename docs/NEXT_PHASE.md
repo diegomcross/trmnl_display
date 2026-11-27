@@ -20,6 +20,35 @@ live, tested (HANDOFF "Armor Review"). **No answers yet** — the test answers w
    how many disagreements the new rule now agrees with — and that none of his agreements flipped.
 4. Pieces whose verdict changed come back to him automatically as "Engine changed its mind" cards.
 
+### Batch 1 read (2026-11-27): 37 answers, 22 agree, 4 skip, 9 disagree, plus 2 notes on agrees
+
+He agreed with every "Kept from junk: in a DIM loadout" card. His disagreements, verbatim:
+- Techsec Cloak: *"Calculate score based on base stats only"* / *"are we scoring based on base
+  stats without upgrades?"*. **Confirmed in code:** `fetchArmor()` subtracts only
+  `enhancements|tuning` plugs that carry `inv`, so masterwork (+5 ×3 = +15) and Balanced Tuning
+  (+1 ×3) stay in `it.s`. 285 of 878 tiered pieces carry them (+3: 96, +15: 120, +18: 59), so an
+  upgraded 90 beats an untouched 75 that has the same drop. Hezen Lords Cuirass: *"if it's scoring
+  higher because of upgrades, then it's going to fail and not compare pieces fairly."*
+- Prime Zealot Strides (Atheon's Memory): *"Vault of Glass armor set is one of the most powerful in
+  game, always keep at least a complete set and track better drops"*. Swordmaster's Grips: *"keep a
+  complete set of it"*. Sage Protector Cloak / Prime Zealot Gloves: chip "The set bonus matters to me".
+- Collective Psyche Cover: *"This set bonus benefits only solar and strand builds. Geomag exotic armor
+  wouldn't be used. For solar and strand, grenade, super and melee stats are more interesting in this
+  case. But this is not true for every solar or strand build."*
+- Hezen Lords Cuirass: *"Are we judging only one exotic? ... why is it only judging dawn chorus?"*.
+  Every build picks its own best piece per set, but the reason names only the FIRST build that
+  claimed the winner (`winners` at the `if (!winners.has(wk))` line), so the message misleads.
+- Disaster Corps Plate (Titan) and Ferropotent Mask (Hunter) out of scope: *"the stats look ok, I just
+  need to tell you what to track in the hunter and titan"*.
+
+Candidate rules, put to him 2026-11-27, **BLOCKED: awaiting Diego's yes** (no engine change yet):
+1. Compare pieces on drop stats only: strip masterwork and Balanced Tuning bonuses before scoring.
+2. Always keep the best complete set of Atheon's Memory, Swordmaster, Sage Protector (per class?),
+   and replace pieces only with better drops.
+3. A set is judged only by builds whose element its bonus helps (Collective Psyche: Solar, Strand).
+4. Junk reasons name every build that passed on the piece, not just the first.
+5. Hunter / Titan scope: he will say what to track (starring a tuned exotic already does this).
+
 Open question to watch for: if most disagreements land on **out-of-scope** pieces (unrated sets,
 Hunter / Titan with no ★ exotic), the issue is scope, not scoring — raise that with him first.
 
