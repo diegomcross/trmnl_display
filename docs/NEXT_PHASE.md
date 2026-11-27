@@ -3,6 +3,21 @@
 > Maintained per CLAUDE.md. When a feature ships, move it to HANDOFF.md
 > "What works now" and delete it here.
 
+## Where we are (2026-11-27 — full diagnosis, no code changed)
+
+Both servers up since the 2026-11-24 login (ports 3000 + 8787), watchdog running, DIM self-check
+healthy (1158 tags), Bungie login valid, `tests/guardrails.js` 248 passed / 0 failed.
+
+- **The e-ink panel has been silent since ~2026-09-07.** Its last poll reported `bat=2.81` V,
+  down from 3.65 V; the readings slid steadily to the cutoff. The battery went flat and nothing
+  has polled `/api/display` since. Fix is physical: charge the panel over USB-C. No code fault.
+- `fetch failed` lines around 08:20-09:00 most mornings are the PC waking before the network is
+  up; every one recovered on the next pass. The 2026-11-24 16:00 `<!DOCTYPE` errors were Bungie's
+  weekly-reset maintenance page.
+- The Auto-Manager is still `enabled: true` and is writing live (junk tags and staging moves most
+  evenings, e.g. 2026-11-26 18:19 junk 3 / staged 10). Still **BLOCKED: awaiting Diego** — left as is.
+- The third `node.exe` is `pc_remote\windows-agent\pc-remote-agent.js`, a separate project.
+
 ## Where we are (2026-08-29c — two sessions fixed the same two things; reconciled here)
 
 **Read this first if the history below looks contradictory.** Two Claude sessions worked in
