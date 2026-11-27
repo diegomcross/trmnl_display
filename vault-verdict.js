@@ -1848,10 +1848,10 @@ function buildAlertEntry(build, champ, cand, r, sb) {
 }
 
 // ---------- armor declutter engine (build-driven keep/junk) — docs/ARMOR_DECLUTTER_SPEC.md ----------
-// READ-ONLY PREVIEW. This never writes a DIM tag and never touches the Auto-Manager. The live
-// verdict engine is still compute()'s niche key in vault-verdict.html; it stays untouched until
-// Diego confirms this preview (spec §9 step 8). Steps 1-4 of §9 only — no reuse bias, no
-// armor-keeps.json stickiness, no farming report, no `rearrange` alerts yet.
+// This computes a preview and never writes; only POST /api/armor/declutter/apply (Diego's button)
+// writes tags/locks, and the Auto-Manager never calls it. The live verdict engine is still
+// compute()'s niche key in vault-verdict.html until spec §9 step 8. Built: steps 1-4 + the reuse
+// bias. Not yet: armor-keeps.json stickiness, the farming report, `rearrange` alerts.
 //
 // Per class, per exotic (Diego 2026-08-15: "not a global decision"):
 //   1. every owned exotic with tuned favs. Best copy by the 3/2/1 fav weighting is the WORKING

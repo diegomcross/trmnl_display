@@ -112,6 +112,12 @@ Core priorities, in his words:
 | `builds.html` | **Build Crafter** (served at `/builds`, in the banner nav): DIM-like loadout maker with stat goals + upgrade watching. Build list (super/exotic icons, prio summary, champion totals vs mins, upgrade chips), full editor (class tabs → element chips → ability/aspect/fragment icon grids with official Bungie art + perktip hover → owned-exotic anchor picker → drag-to-order stat priorities with min/max 0-200), per-build suggestions panel (champion 5-piece strip + explained swap suggestions + tuning notes), DIM-loadout import button. Data: `/api/builds*`, `/api/subclass-catalog`, `/api/armor`. |
 | `exotics.json` | Gitignored: **exotic tuning, server-side** (2026-08-15, moved off browser localStorage `vv-exofavs`). `{v:1, at, exotics:{ "<exotic name>": {favs:[≤3 stat keys], floor:number|null, fav:bool} }}` — `favs` = the ordered favorite stats (3/2/1 weighting), `floor` = per-exotic stat-floor override (null inherits `thr.statFloor`), `fav` = one of Diego's **7 favorite exotics** (hard-capped server-side). GET/POST `/api/exotics`. `VV_EXOTICS_FILE` env var redirects it for isolated tests. |
 | `docs/ARMOR_DECLUTTER_SPEC.md` | **Diego's own spec** for the build-driven armor keep/junk engine (written by him 2026-08-15). Supersedes NEXT_PHASE's FINAL MODEL where they disagree. §9 is the build order — steps 1-4 are shipped, 5-8 are not. |
+| `CHECK.cmd` | Double-clickable wrapper for `node tests/guardrails.js`: verifies every locked rule is still implemented. Read-only — never writes to Bungie/DIM, never restarts servers. |
+| `tests/guardrails.js` | The rule-lock test suite (266 checks on 2026-11-27): static code/doc checks plus GET-only checks against the live 8787/3000 servers. `--where` prints LOCAL vs CLOUD session. |
+| `find-orders.js`, `probe-vendor.js`, `resolve.js` | **One-off 2026-06 diagnostics** used to discover where Orders live (bucket `635141261`). Not used by either server; kept for reference. |
+| `orders-catalog.json` / `.md`, `orders-shortened.md` | 2026-07-01 snapshot of all 131 Orders from the manifest, and their keyword-CAPS shortened forms — reference material for the e-ink shortener in `render.js`. Not read at runtime. |
+| `README.md`, `.env.example`, `package.json` | Repo readme, the template for `.env` (Bungie app keys), and npm metadata. |
+| `docs/NEXT_PHASE_HISTORY.md` | **Archive** of NEXT_PHASE's dated "Where we are" entries up to 2026-08-27, moved out on 2026-11-27 so NEXT_PHASE holds only what is open. History, not instructions — its "double-click REBOOT.cmd" and "do next" lines are all stale. |
 | `CLAUDE.md` | Working rules for agents: never drop features, test before push, and **mandatory upkeep of this file + `docs/NEXT_PHASE.md`**. |
 | `docs/NEXT_PHASE.md` | The pickup point: specs + open questions for upcoming features. |
 | `docs/DIEGO_RULES.md` | **Canonical list of every rule/request Diego has given** (created 2026-07-17 at his ask). Read before changing scoring/tagging/UI; append new rulings immediately with date + verbatim quote. |
@@ -231,8 +237,10 @@ Core priorities, in his words:
     undo journal never disowns writes that really landed. Locks are one Bungie call each (no bulk
     endpoint) with a 90ms gap. Dry-run measured on the live vault: **69 locks · 132 unlocks ·
     464 tags · 1 skipped (equipped)** — verified to write nothing (history stayed empty, no file).
-  - **NOT built yet** (spec §9 steps 5-8): reuse bias + `armor-keeps.json` stickiness, the full
-    farming report, the `rearrange` alert kind, and deleting the niche key from `compute()`.
+  - **Built since:** the reuse bias half of step 5 (`applyReuseBias()`, 2026-08-27, top of this entry).
+    **NOT built yet** (checked against the code 2026-11-27): the `armor-keeps.json` stickiness half
+    of step 5 (no such file is read or written anywhere), the full farming report (step 6), the
+    `rearrange` alert kind (step 7), and deleting the niche key from `compute()` (step 8).
 
 - **Auth + profile fetch** end-to-end (non-interactive refresh in `server.js`).
 - **Content model** (`buildModel`): gathers **orders, quests/bounties, seals (titles), and a
@@ -559,8 +567,9 @@ Core priorities, in his words:
   - **DIM troubleshooting is fully automatic (2026-08-29):** Diego — *"I want you to fully
     automate this troubleshooting so you can do without my intervention."* Nothing about DIM now
     requires him to run anything. `dim-diagnose.js` holds the whole diagnosis as one pure
-    function; `dimSelfHeal()` in the server runs it **20 seconds after boot, every 15 minutes,
-    and immediately whenever a DIM call fails**, applies the fix it can, and re-verifies by doing
+    function; `dimSelfHeal()` in the server runs it **20 seconds after boot**, then a 15-minute
+    timer re-runs it **only if the last check failed or is over an hour old** (so about hourly when
+    healthy), and **on a failed DIM tag read, at most once per 5 minutes**. It applies the fix it can, and re-verifies by doing
     a real tag read — so a healed sync is immediately correct, not merely quiet.
     **What it repairs unattended:** a token DIM rejects (cleared, re-minted); a
     `platformMembershipId` DIM refuses (corrected from the token's own `profileIds`); a token
@@ -1120,9 +1129,10 @@ Core priorities, in his words:
       2026-07-12: "instead of transferring 3, transfer 5"; was 3) junk-tagged
       legendaries staged **in EACH weapon slot — Kinetic / Energy / Power — so 15 total** — on a character
       (default `stageCid = LOCK_CTX.characterId` = first char = the Warlock main `2305843010375154553`)
-      so Diego dismantles them in-game (**there is no Bungie dismantle API**). Per slot it computes
-      `need = junkStage − junk already staged in that slot` and pulls the **lowest-power** vault junk of that slot
-      until met (so it never stages more than junkStage/slot, and re-tops-up as Diego dismantles). If a slot
+      so Diego dismantles them in-game (**there is no Bungie dismantle API**). **⚠ Superseded
+      2026-08-29 — see "Junk staging pushes ONE batch and then waits":** it no longer tops up. A slot
+      holding any pushed junk (character or postmaster) is left alone until it is empty; then it
+      gets one fresh batch of the **lowest-power** vault junk of that slot (`planStaging()`). If a slot
       bucket is full (1 equipped + 9) it first vaults one **unlocked, non-junk, non-keep/fav** weapon
       from that slot to make room (`spill`). `maxMovesPerRun` raised to **20** (up to 15 stages + spills).
       The live `auto-manage.json` was updated to match (junkStage 5, maxMovesPerRun 20, re-enabled —
