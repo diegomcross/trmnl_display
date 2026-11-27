@@ -905,6 +905,26 @@ async function applyLook(e, characterId, look) {
   return results;
 }
 
+// DROP STATS (Diego 2026-11-27, Armor Review: "Calculate score based on base stats only" — rule 1,
+// confirmed "yes"). An Armor 3.0 piece drops with exactly three stats: its archetype pair plus a
+// tertiary. Masterwork (+1 per level, +5 at full) and Balanced Tuning (+1) both land EQUALLY on the
+// three remaining stats, and their plugs carry only conditionally-active investment stats, which the
+// manifest slimmer drops — so they stay in `base`. Any piece can be upgraded, so comparing an
+// upgraded 90 against an untouched 75 is unfair. Strip the bonus: of the four non-archetype stats,
+// the three lowest share it, and the lowest of them IS the bonus (their drop value is 0).
+// Armor 2.0 (tier 0) has random stats and no archetype — left as is.
+function dropStatsOf(base, archetype, tier) {
+  if (!tier) return { ...base };
+  const pair = Object.entries(ARCH_BY_PAIR).find(([, v]) => v === archetype)?.[0];
+  if (!pair) return { ...base };
+  const rest = STATKEYS_A.filter((k) => !pair.includes(k)).sort((a, b) => base[a] - base[b]);
+  const low3 = rest.slice(0, 3), bonus = base[low3[0]] || 0;
+  const ds = { ...base };
+  if (bonus > 0) for (const k of low3) ds[k] = Math.max(0, ds[k] - bonus);
+  return ds;
+}
+const STATKEYS_A = ['w', 'h', 'c', 'g', 's', 'm'];
+
 // ---------- profile -> armor items ----------
 async function fetchArmor(e) {
   const { prof, man, m, raw } = await fetchProfile(e);
@@ -965,6 +985,7 @@ async function fetchArmor(e) {
     ter = TERN[terK] || '—';
 
     const setDef = def.set ? man.sets[def.set] : null;
+    const ds = dropStatsOf(base, archetype, inst.gearTier ?? 0);
     out.push({
       n: def.n, id, hash: it.itemHash, icon: def.icon || '',
       tag: tags[id] || '', note: DIM_NOTES[id] || '',
@@ -977,6 +998,7 @@ async function fetchArmor(e) {
       locked: !!(it.state & 1), loc, ownCid: cid || null,
       lo: loadoutCount[id] || 0,
       s: base, tot: Object.values(base).reduce((a, b) => a + b, 0),
+      ds, dtot: Object.values(ds).reduce((a, b) => a + b, 0),
       set: setDef?.n || def.n, sb: setDef?.n || '',
     });
   }
@@ -1871,7 +1893,12 @@ function buildAlertEntry(build, champ, cand, r, sb) {
 // VV_EXOTICS_FILE lets an isolated test instance point at a throwaway copy so a test run can
 // never overwrite Diego's real tuning (same escape hatch as VV_CACHE_DIR).
 const EXOTICS_FILE = process.env.VV_EXOTICS_FILE || path.join(__dirname, 'exotics.json');
-const FAVW3 = [3, 2, 1];                                        // primary ×3 + secondary ×2 + tertiary ×1
+// Armor Review rules, confirmed by Diego 2026-11-27 (DIEGO_RULES §9).
+// Rule 2: always keep one complete set of these per class ("keep a set per class").
+const PROTECTED_SETS = ["Atheon's Memory", 'Swordmaster', 'Sage Protector'];
+// Rule 3: sets whose bonus only helps some elements -> the builds allowed to judge them.
+const SET_ELEMENTS = { 'Collective Psyche': ['solar', 'strand', 'prism'] };
+const FAVW3 = [3, 2, 1];                                      // primary ×3 + secondary ×2 + tertiary ×1
 const favScoreOf = (it, favs) => favs.reduce((sum, k, ix) => sum + FAVW3[ix] * (it.s[k] || 0), 0);
 const exoticsFileExists = () => { try { return fs.existsSync(EXOTICS_FILE); } catch { return false; } };
 // exotics.json {v:1, exotics:{ "<name>": {favs:[statKeys<=3], floor:number|null, fav:bool} }}
@@ -1928,6 +1955,11 @@ const ARMOR_SLOT_IX = { Helmet: 0, Gauntlets: 1, Chest: 2, Leg: 3, 'Class Item':
 // ratings: {setName: '4pc'|'2pc'|'ignore'|'und'} — Diego's set ratings still live in the
 // browser (localStorage 'vv-ratings'), so the client posts them in with the preview request.
 function armorDeclutter(items, ratings) {
+  // Rule 1 (2026-11-27): every comparison below runs on DROP stats — upgrades don't count.
+  // On a TIE between equal drops, prefer the copy already in a DIM loadout, then the upgraded one
+  // (upgrades cost materials) — the solver's sorts are stable, so this order is the tie-break.
+  items = items.map((it) => (it.ds ? { ...it, s: it.ds, tot: it.dtot, upTot: it.tot } : { ...it, upTot: it.tot }))
+    .sort((a, b) => (b.lo > 0) - (a.lo > 0) || b.upTot - a.upTot);
   const cfg = loadAuto();
   const floorDefault = Math.max(0, Math.min(400, Math.round(+cfg.thr.statFloor || AUTO_DEFAULTS.thr.statFloor)));
   const floorUnstarred = Math.max(0, Math.min(400, Math.round(+cfg.thr.statFloorUnstarred || AUTO_DEFAULTS.thr.statFloorUnstarred)));
@@ -1989,7 +2021,29 @@ function armorDeclutter(items, ratings) {
 
   const keeps = new Map();      // instanceId -> [{exotic, set, slot}]
   const keptIds = new Set();    // every piece already claimed by an earlier exotic (reuse bias, step 5)
-  const winners = new Map();    // "cls|slot|setName" -> {piece, W, label}
+  // Rule 4 (2026-11-27, "why is it only judging dawn chorus?"): EVERY build that solved a set
+  // records its pick here, so a junk reason can name all of them, not just the first.
+  const winners = new Map();    // "cls|slot|setName" -> [{piece, W, label}]
+
+  // Rule 3 (2026-11-27): a set whose bonus only helps some elements is judged only by builds of
+  // those elements. Diego: "This set bonus benefits only solar and strand builds. Geomag exotic
+  // armor wouldn't be used." Prismatic uses Solar and Strand abilities too, so it counts.
+  // An exotic's elements come from the builds / DIM loadouts he made with it; an exotic with none
+  // on record is unrestricted (judged as before).
+  const exoElems = new Map();   // exotic name or hash -> Set(elem)
+  for (const b of loadBuilds()) {
+    if (!b.elem || !b.exotic) continue;
+    for (const k of [b.exotic.n, b.exotic.hash].filter(Boolean)) {
+      if (!exoElems.has(k)) exoElems.set(k, new Set());
+      exoElems.get(k).add(b.elem);
+    }
+  }
+  const elemsFor = (build, name, hash) => build.elem ? new Set([build.elem])
+    : (exoElems.get(name) || exoElems.get(hash) || null);
+  const setFits = (sb, elems) => {
+    const ok = SET_ELEMENTS[sb.name];
+    return !ok || !elems || [...elems].some((el) => ok.includes(el));
+  };
   const report = [];
   let usingWatched = 0;
 
@@ -2029,7 +2083,7 @@ function armorDeclutter(items, ratings) {
     }
     const starred = isStarred(name);
     const floor = ex.floor != null ? ex.floor : (starred ? floorDefault : floorUnstarred);
-    const ranked = copies.slice().sort((a, b) => favScoreOf(b, favs) - favScoreOf(a, favs) || b.t - a.t || b.tot - a.tot);
+    const ranked = copies.slice().sort((a, b) => favScoreOf(b, favs) - favScoreOf(a, favs) || b.t - a.t || b.tot - a.tot || b.upTot - a.upTot);
     const working = ranked[0];
     const favMath = favs.map((k, ix) => `${STATN_B[k]} ${working.s[k] || 0}×${FAVW3[ix]}`).join(' + ');
     say(working.id, 'keep', `${copies.length > 1 ? `Best of ${copies.length} copies` : 'Only copy'} — ${favMath} = ${favScoreOf(working, favs)}.`);
@@ -2055,7 +2109,9 @@ function armorDeclutter(items, ratings) {
     for (const { build, watched: isW } of targets) {
       // ---- step 3: candidate sets (never competing) ----
       const sets = setBonusList(build);
-      const cands = sets.length ? sets : (ratedSets.length ? ratedSets : [null]);
+      const elems = elemsFor(build, name, working.hash);
+      const fitRated = ratedSets.filter((sb) => setFits(sb, elems));
+      const cands = sets.length ? sets : (fitRated.length ? fitRated : [null]);
       for (const sb of cands) {
         // ---- step 4: solve, championSet unchanged ----
         // A ★ favourite is offered the whole vault, then applyReuseBias() nudges it toward pieces an
@@ -2086,7 +2142,8 @@ function armorDeclutter(items, ratings) {
           keeps.get(p.id).push({ exotic: name, set: sb ? sb.name : '', slot, gap: !!(sb && !p.x && p.sb !== sb.name) });
           if (!p.x && p.sb) {
             const wk = `${cls}|${slot}|${p.sb}`;
-            if (!winners.has(wk)) winners.set(wk, { piece: p, W: champ.W, label: `${name}${sb ? ' · ' + sb.name : ''}` });
+            if (!winners.has(wk)) winners.set(wk, []);
+            if (!winners.get(wk).some((w) => w.name === name)) winners.get(wk).push({ piece: p, W: champ.W, name, label: `${name}${sb ? ' · ' + sb.name : ''}` });
           }
         }
         variants.push({
@@ -2112,6 +2169,28 @@ function armorDeclutter(items, ratings) {
     });
   }
 
+  // ---- rule 2 (2026-11-27): protected full sets, one per class ----
+  // Diego: "Vault of Glass armor set is one of the most powerful in game, always keep at least a
+  // complete set and track better drops" / "keep a complete set of it" / "keep a set per class".
+  // Per class, per slot: if no build already keeps a piece of the set there, keep the best one
+  // (drop-stat total, then tier). A better drop takes the spot on the next run; the old piece then
+  // falls back to the normal rules. Runs before the out-of-scope check, so Hunter/Titan count too.
+  for (const setName of PROTECTED_SETS) {
+    const bySlot = new Map();   // cls|slot -> pieces
+    for (const it of live) {
+      if (it.x || it.sb !== setName || verdicts[it.id]) continue;
+      const k = `${it.cls}|${it.slot}`;
+      if (!bySlot.has(k)) bySlot.set(k, []);
+      bySlot.get(k).push(it);
+    }
+    for (const [, pieces] of bySlot) {
+      if (pieces.some((p) => keeps.has(p.id))) continue;     // a build already keeps one here
+      const best = pieces.slice().sort((a, b) => b.tot - a.tot || b.t - a.t || (b.lo > 0) - (a.lo > 0) || b.upTot - a.upTot)[0];
+      if (!keeps.has(best.id)) keeps.set(best.id, []);
+      keeps.get(best.id).push({ exotic: '', set: setName, slot: best.slot, prot: true });
+    }
+  }
+
   // ---- step 6: verdicts for the legendaries ----
   // SAFETY NET (found by running this against Diego's real vault, 2026-08-15): a class with no
   // TUNED exotic produces no solve at all, so every legendary it owns would fall straight to
@@ -2131,19 +2210,27 @@ function armorDeclutter(items, ratings) {
     if (forList) {
       // group by set so the reason reads "best Techsec Helmet for A, B, C" instead of
       // repeating "· Techsec (Helmet)" once per exotic
+      if (forList.every((f) => f.prot)) {
+        say(it.id, 'keep', `Protected set — your best ${it.sb} ${it.slot} (${it.tot} drop stats). You keep one full ${it.sb} set per class.`);
+        continue;
+      }
       const bySet = new Map();
-      for (const f of forList) {
+      for (const f of forList.filter((x) => !x.prot)) {
         const k = `${f.gap ? 'gap' : 'best'}|${f.set || ''}`;
         if (!bySet.has(k)) bySet.set(k, []);
         bySet.get(k).push(f.exotic);
       }
-      const parts = [...bySet.entries()].map(([k, exs]) => {
+      const whoOf = (exs) => { const u = [...new Set(exs)]; return `${u.slice(0, 4).join(', ')}${u.length > 4 ? ` +${u.length - 4} more` : ''}`; };
+      const parts = [], gapSets = [], gapWho = [];
+      for (const [k, exs] of bySet) {
         const [kind, set] = k.split('|');
-        const who = `${exs.slice(0, 4).join(', ')}${exs.length > 4 ? ` +${exs.length - 4} more` : ''}`;
-        return kind === 'gap'
-          ? `stands in for ${set}'s missing ${it.slot} on ${who}`
-          : `best ${set ? set + ' ' : ''}${it.slot} for ${who}`;
-      });
+        if (kind === 'gap') { gapSets.push(set); gapWho.push(...exs); }
+        else parts.push(`best ${set ? set + ' ' : ''}${it.slot} for ${whoOf(exs)}`);
+      }
+      // many sets missing the same slot used to print one "stands in for…" line EACH (20 on one card)
+      if (gapSets.length === 1) parts.push(`stands in for ${gapSets[0]}'s missing ${it.slot} on ${whoOf(gapWho)}`);
+      else if (gapSets.length > 1) parts.push(`stands in for the missing ${it.slot} of ${gapSets.length} sets on ${whoOf(gapWho)}`);
+      if (forList.some((f) => f.prot)) parts.push(`part of your protected ${it.sb} set`);
       say(it.id, 'keep', `Needed by ${forList.length} build target${forList.length > 1 ? 's' : ''} — ${parts.join(' · ')}.`);
       continue;
     }
@@ -2157,12 +2244,20 @@ function armorDeclutter(items, ratings) {
       say(it.id, 'oos', it.sb ? `${it.sb} isn't rated 4pc/2pc and no watched build targets it — out of this engine's scope.` : 'No set bonus — out of this engine\'s scope.');
       continue;
     }
-    const w = winners.get(`${it.cls}|${it.slot}|${it.sb}`);
+    const ws = winners.get(`${it.cls}|${it.slot}|${it.sb}`);
     let why, extra;
-    if (w) {
-      const mine = Math.round(pieceScoreB(it, w.W)), theirs = Math.round(pieceScoreB(w.piece, w.W));
-      why = `Beaten in ${it.sb} ${it.slot} by ${w.piece.n} (T${w.piece.t}, ${w.piece.tot} base) — ${mine} vs ${theirs} on ${w.label}'s priorities.`;
-      extra = { vs: w.piece.id, mine, theirs };
+    if (ws && ws.length) {
+      // every build that solved this set passed on it; the card's side-by-side is the CLOSEST call
+      const rows = ws.map((w) => ({ w, mine: Math.round(pieceScoreB(it, w.W)), theirs: Math.round(pieceScoreB(w.piece, w.W)) }))
+        .sort((a, b) => (a.theirs - a.mine) / (a.theirs || 1) - (b.theirs - b.mine) / (b.theirs || 1));
+      const c = rows[0];
+      const others = rows.slice(1, 4).map((r) => `${r.w.name} ${r.mine} vs ${r.theirs}`).join(', ');
+      const more = rows.length > 4 ? ` +${rows.length - 4} more` : '';
+      why = `${rows.length > 1 ? `None of the ${rows.length} builds that use ${it.sb} picked it. Closest: ` : ''}` +
+        `beaten in ${it.sb} ${it.slot} by ${c.w.piece.n} (T${c.w.piece.t}, ${c.w.piece.tot} drop stats) — ${c.mine} vs ${c.theirs} on ${c.w.name}'s priorities` +
+        `${others ? `. Also lost on ${others}${more}` : ''}.`;
+      why = why[0].toUpperCase() + why.slice(1);
+      extra = { vs: c.w.piece.id, mine: c.mine, theirs: c.theirs };
     } else {
       why = anyStarred
         ? `Unneeded duplicate — no exotic's build wants a ${it.sb} ${it.slot}, starred or not.`
@@ -2238,8 +2333,10 @@ const saveArmorReview = (r) => saveJsonSafe(ARMOR_REVIEW_FILE, r);
 
 const REVIEW_BATCH = { fresh: 12, changed: 6, close: 6, keep: 5, junk: 5, oos: 2 };
 function reviewPiece(it) {
+  // stats shown are DROP stats (rule 1) — what the engine compares; `up` = upgrade points left out
   return it && { id: it.id, n: it.n, icon: it.icon, x: it.x, t: it.t, cls: it.cls, slot: it.slot, sb: it.sb,
-                 a: it.a, ter: it.ter, s: it.s, tot: it.tot, loc: it.loc, tag: it.tag, lo: it.lo, tune: it.tune };
+                 a: it.a, ter: it.ter, s: it.ds || it.s, tot: it.ds ? it.dtot : it.tot, up: it.ds ? it.tot - it.dtot : 0,
+                 loc: it.loc, tag: it.tag, lo: it.lo, tune: it.tune };
 }
 // stable per-day order, so reloading the page mid-session doesn't reshuffle the cards
 function reviewOrder(id, day) {

@@ -276,6 +276,22 @@ async function fetchOk(url, ms) {
     has('armor-review.html', "'/api/armor/review/answer'", 'Armor Review saves answers to its own endpoint');
     hasNot('armor-review.html', /declutter\/apply|\/api\/lock|\/api\/tag'/, 'Armor Review page cannot reach any account-writing endpoint');
     has('.gitignore', 'armor-review.json', "Diego's review answers are never committed");
+
+    // Rules Diego confirmed from review batch 1 (2026-11-27, DIEGO_RULES §9)
+    const dsFn = (src.match(/function dropStatsOf[\s\S]*?\r?\n}\r?\n/) || [''])[0];
+    let dsOk = false;
+    try {
+      const f = new Function('ARCH_BY_PAIR', 'STATKEYS_A', dsFn + '; return dropStatsOf;')(
+        { sm: 'Paragon', wg: 'Gunner' }, ['w', 'h', 'c', 'g', 's', 'm']);
+      const a = f({ w: 30, h: 20, c: 5, g: 25, s: 5, m: 5 }, 'Gunner', 5);         // masterworked
+      const b = f({ w: 1, h: 1, c: 1, g: 20, s: 30, m: 25 }, 'Paragon', 5);        // Balanced Tuning
+      dsOk = a.w === 30 && a.g === 25 && a.h === 20 && a.c + a.s + a.m === 0 && b.w + b.h + b.c === 0 && b.g === 20;
+    } catch { dsOk = false; }
+    check('Rule 1: armor compares DROP stats (masterwork + Balanced Tuning stripped)', dsOk);
+    has('vault-verdict.js', 'items = items.map((it) => (it.ds ?', 'Rule 1: armorDeclutter runs on drop stats');
+    has('vault-verdict.js', /PROTECTED_SETS = \["Atheon's Memory", 'Swordmaster', 'Sage Protector'\]/, 'Rule 2: one full Atheon\'s Memory / Swordmaster / Sage Protector set kept per class');
+    has('vault-verdict.js', "'Collective Psyche': ['solar', 'strand', 'prism']", 'Rule 3: Collective Psyche judged only by Solar/Strand/Prismatic builds');
+    has('vault-verdict.js', 'None of the ${rows.length} builds that use', 'Rule 4: junk reasons name every build that passed on the piece');
   }
 
   // -------------------------------------------------------------- perk lists (RULES sect 5)

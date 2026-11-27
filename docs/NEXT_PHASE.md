@@ -4,7 +4,13 @@
 > "What works now" and delete it here. Older dated entries live in
 > `docs/NEXT_PHASE_HISTORY.md` — history, not instructions.
 
-## Where we are (2026-11-27, later — Armor Review page shipped; waiting on Diego's answers)
+## Where we are (2026-11-27, latest — batch 1 read, rules 1-4 built; next: his batch 2)
+
+He answered batch 1 and confirmed four rules, which are built and live (details under "Batch 1 read"
+below). Next: wait for batch 2, then read its answers, the "Engine changed its mind" cards first.
+Hunter / Titan scope waits on him.
+
+## Earlier the same day (Armor Review page shipped)
 
 Diego can't describe the armor rules he wants (*"I'm limited to expressing how I want it to work"*),
 so `/review` now shows him the engine's real verdicts and records agree / disagree + why. Shipped,
@@ -41,13 +47,14 @@ He agreed with every "Kept from junk: in a DIM loadout" card. His disagreements,
 - Disaster Corps Plate (Titan) and Ferropotent Mask (Hunter) out of scope: *"the stats look ok, I just
   need to tell you what to track in the hunter and titan"*.
 
-Candidate rules, put to him 2026-11-27, **BLOCKED: awaiting Diego's yes** (no engine change yet):
-1. Compare pieces on drop stats only: strip masterwork and Balanced Tuning bonuses before scoring.
-2. Always keep the best complete set of Atheon's Memory, Swordmaster, Sage Protector (per class?),
-   and replace pieces only with better drops.
-3. A set is judged only by builds whose element its bonus helps (Collective Psyche: Solar, Strand).
-4. Junk reasons name every build that passed on the piece, not just the first.
-5. Hunter / Titan scope: he will say what to track (starring a tuned exotic already does this).
+Rules 1-4 confirmed ("yes to 1, 3 and 4", "2- keep a set per class") and **BUILT the same day**
+(HANDOFF "Armor engine rules learned from review batch 1", DIEGO_RULES §9.1).
+Still open:
+- **Hunter / Titan scope: BLOCKED: awaiting Diego.** He will say what to track; starring a tuned
+  Hunter / Titan exotic already brings that class in.
+- More protected sets or element-limited sets: add to `PROTECTED_SETS` / `SET_ELEMENTS` when he names them.
+- Next batch: the changed pieces come back as "Engine changed its mind" cards. Read his answers
+  to those first.
 
 Open question to watch for: if most disagreements land on **out-of-scope** pieces (unrated sets,
 Hunter / Titan with no ★ exotic), the issue is scope, not scoring — raise that with him first.

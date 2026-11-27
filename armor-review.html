@@ -151,7 +151,7 @@ function pieceHtml(p,cap,other){
         ${esc(p.a)} / ${esc(p.ter)} · ${esc(LOC[p.loc]||p.loc||'')}${tag}${lo}</div></div>
     </div>
     <div class="rv-stats">${rows}</div>
-    <div class="rv-tot">Total base stats <b>${p.tot}</b>${other?` (vs ${other.tot})`:''}</div>
+    <div class="rv-tot">Drop stats <b>${p.tot}</b>${other?` (vs ${other.tot})`:''}${p.up>0?` · +${p.up} from upgrades, not counted`:''}</div>
   </div>`;
 }
 // archetype -> its two primary stats, so they read gold on the card

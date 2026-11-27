@@ -115,7 +115,7 @@ Core priorities, in his words:
 | `armor-review.html` | **Armor Review** (served at `/review`, "Armor Review" tab, 2026-11-27): teach the armor engine by example. One card at a time: the piece (and the piece it lost to, side by side), the engine's verdict and its reason; Diego taps Agree / Disagree / Skip, and on Disagree picks what it should be + reason chips + a note. Undo, and a list of everything he disagreed with. Never writes to Bungie or DIM. |
 | `armor-review.json` | Gitignored: his review answers `{startedAt, seenIds, ratings, answers:{id:{answer,want,chips,note,engine,piece,vs}}, log}`. `seenIds` = every armor id when the review started (anything not in it is a new drop). `ratings` = the latest copy of his browser's `vv-ratings`, so the engine can be re-run with his real ratings. **This is the input for working out his rules.** |
 | `CHECK.cmd` | Double-clickable wrapper for `node tests/guardrails.js`: verifies every locked rule is still implemented. Read-only — never writes to Bungie/DIM, never restarts servers. |
-| `tests/guardrails.js` | The rule-lock test suite (266 checks on 2026-11-27): static code/doc checks plus GET-only checks against the live 8787/3000 servers. `--where` prints LOCAL vs CLOUD session. |
+| `tests/guardrails.js` | The rule-lock test suite (285 checks on 2026-11-27): static code/doc checks plus GET-only checks against the live 8787/3000 servers. `--where` prints LOCAL vs CLOUD session. |
 | `find-orders.js`, `probe-vendor.js`, `resolve.js` | **One-off 2026-06 diagnostics** used to discover where Orders live (bucket `635141261`). Not used by either server; kept for reference. |
 | `orders-catalog.json` / `.md`, `orders-shortened.md` | 2026-07-01 snapshot of all 131 Orders from the manifest, and their keyword-CAPS shortened forms — reference material for the e-ink shortener in `render.js`. Not read at runtime. |
 | `README.md`, `.env.example`, `package.json` | Repo readme, the template for `.env` (Bungie app keys), and npm metadata. |
@@ -132,6 +132,27 @@ Core priorities, in his words:
 
 ## What works now (current state)
 
+- **Armor engine rules learned from review batch 1 (2026-11-27, DIEGO_RULES §9.1).**
+  - **Drop stats:** `fetchArmor()` now adds `ds` / `dtot` = `dropStatsOf(base, archetype, tier)`.
+    Masterwork and Balanced Tuning plugs carry only conditionally-active investment stats (the
+    slimmer drops them), so they were still in `s`. They land equally on the three non-archetype
+    stats with the lowest values, and the lowest value IS the bonus; tier 0 is left alone. `s` / `tot` stay LIVE stats
+    for every other page; `armorDeclutter()` swaps in `ds` / `dtot` at its top (also floors/deficits)
+    and keeps `upTot` = live total. Items are pre-sorted (in a DIM loadout first, then upTot)
+    so the solver's stable sorts break exact ties toward the upgraded copy. Review cards show drop
+    stats plus "+N from upgrades, not counted" (`reviewPiece().up`).
+  - **`PROTECTED_SETS`** (Atheon's Memory, Swordmaster, Sage Protector): before step 6, per class and
+    slot, if no build keeps a piece of the set there, the best one (dtot, tier, loadout, upTot) gets a
+    `{prot:true}` keep. "Protected set — your best …" reason. Runs before the class out-of-scope check.
+  - **`SET_ELEMENTS`** (Collective Psyche → solar/strand/prism): rated sets are offered to a build only
+    if its element fits. Element = the watched build's `elem`, else the elems of every build in
+    `builds.json` (DIM-imported drafts included) using that exotic (by name or hash); none = unrestricted.
+  - **`winners` is now a list per cls|slot|set**, so a loser's reason names all builds; the card's
+    `vs` is the closest call. Many "stands in for X's missing slot" lines collapse into one.
+  - Effect on the live vault with his ratings: junk 116→112, keep 352→372, oos 385→376. Of his 9
+    disagreements, 4 now match (the protected-set pieces). The Hezen Lords Cuirass went from losing
+    285 vs 528 to 400 vs 410, and Collective Psyche is no longer judged by Geomag. 4 agreed cards changed:
+    3 review→keep (protected sets), 1 Techsec Mask junk→keep (it lost only on upgrades). 285 checks green.
 - **Armor Review — teach the engine by example (2026-11-27, `/review`).** Diego: *"I'm limited to
   expressing how I want it to work."* So the app shows him real verdicts and records his reaction.
   - `POST /api/armor/review {ratings}` runs `armorDeclutter()` unchanged and returns a batch of 36

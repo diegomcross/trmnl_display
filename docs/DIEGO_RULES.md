@@ -483,3 +483,20 @@ Two more the same day, while the preview was being built:
   stable, so rules learned now should hold. Re-check if a season drops anyway.
 - **The review never touches the account.** It writes only `armor-review.json`. Apply stays his
   button; the review does not change verdicts by itself.
+
+### 9.1 Rules confirmed from review batch 1 (2026-11-27) — all BUILT in `armorDeclutter()`
+Put to him as one sentence each; his reply, verbatim: *"yes to 1, 3 and 4"*, then *"2- keep a set per class"*.
+1. **Compare only what dropped.** From his notes: *"Calculate score based on base stats only"* and
+   *"if it's scoring higher because of upgrades, then it's going to fail and not compare pieces
+   fairly."* Masterwork and Balanced Tuning bonuses are stripped (`dropStatsOf()`); on an exact tie
+   the copy in a DIM loadout, then the upgraded copy, is kept. Never compare upgraded stats again.
+2. **Keep one full set per class of Atheon's Memory (Vault of Glass), Swordmaster and Sage
+   Protector**, replaced only by better drops. *"Vault of Glass armor set is one of the most powerful
+   in game, always keep at least a complete set and track better drops"*; *"keep a set per class"*.
+   `PROTECTED_SETS`; applies to Hunter and Titan too, even while those classes are out of scope.
+3. **A set is judged only by builds of the elements its bonus helps.** *"This set bonus benefits
+   only solar and strand builds. Geomag exotic armor wouldn't be used."* `SET_ELEMENTS` —
+   Collective Psyche: Solar, Strand, Prismatic. An exotic's elements come from his builds / DIM
+   loadouts; one with none on record stays unrestricted. Add sets here as he names them.
+4. **Junk reasons name every build that passed on the piece**, not only the first (*"why is it only
+   judging dawn chorus?"*). Wording only.
