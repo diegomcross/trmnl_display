@@ -18,6 +18,26 @@ Open:
    data, while older retired hashes keep the "Ghosts of the Deep" label. Death Before Disgrace isn't in
    `/api/weapon-pools` at all. Needs: typo-tolerant search, activity → loot from Bungie's own activity
    data (not only the source label), newest hash wins for perks, and "not sure" shown instead of guessing.
+   Diego, 2026-12-13, verbatim: *"i think you're utterly wrong about this, you should check for proper ways to
+   identify the current and correct source of the weapon and armor. I know that bungie has this correctly."*
+   and *"it's showing weapons that are no longer possible to be acquired, like GHOSTS PRIMUS from the leviathan
+   raid - ... you don't check fringe situations"*. He was right. **Verified in Bungie's manifest (245114.26.10.13):**
+   - Every item carries a release trait `releases.vNNN.*` (traitIds; full item def only, not the Lite table).
+     Ghosts of the Deep: current drops = `v970.core` (No Survivors 3625452995, New Pacific Epitaph 2988180391,
+     Cold Comfort 2287287549, Greasy Luck 4274165888), Rite of the Nine reissues = `v820`, originals = `v710`.
+     Rapacious Appetite exists only as `v710`. Ghost Primus = `v300.annual`.
+   - The collectible of the CURRENT version names the right source (`sourceHash` 3288974535 = GotD); older
+     versions carry other labels or no collectible.
+   - `DestinyActivityDefinition.rewards` lists the real weapon drops for 255 activities (Portal/strikes/
+     battlegrounds etc. — the in-game reward preview). Dungeons/raids list only "Powerful Gear", BUT the
+     Collections badge `Dungeon: …` / `Raid: …` (under Badges 498211331) lists their current loot
+     (GotD badge: exactly the 4 v970 weapons; no Rapacious Appetite; the exotic is not in badges).
+   - `displaySource` "Random Perks: …" marks random-roll weapons; Ghost Primus has none (fixed roll,
+     Collections-only) → can never drop with perks to watch.
+   - Death Before Disgrace does not exist in Bungie's data (my mistake).
+   **Our bug:** `buildWeaponPools()` merges every version by name, takes the first `src` it meets and UNIONS
+   all versions' perk pools — so retired versions' labels and perks leak in, and fixed-roll / retired weapons
+   show as farmable.
 2. His Chrome still has to answer the one-time "browser vs PC ratings" box, if they differ (test restored).
 3. Hunter / Titan ★: stand-ins cover them until he stars exotics there.
 4. DIM junk tag vs protected set: BLOCKED: awaiting Diego (DIEGO_RULES §9.2).
