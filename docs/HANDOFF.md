@@ -113,6 +113,8 @@ Core priorities, in his words:
 | `exotics.json` | Gitignored: **exotic tuning, server-side** (2026-08-15, moved off browser localStorage `vv-exofavs`). `{v:1, at, exotics:{ "<exotic name>": {favs:[≤3 stat keys], floor:number|null, fav:bool} }}` — `favs` = the ordered favorite stats (3/2/1 weighting), `floor` = per-exotic stat-floor override (null inherits `thr.statFloor`), `fav` = one of Diego's **7 favorite exotics** (hard-capped server-side). GET/POST `/api/exotics`. `VV_EXOTICS_FILE` env var redirects it for isolated tests. |
 | `docs/ARMOR_DECLUTTER_SPEC.md` | **Diego's own spec** for the build-driven armor keep/junk engine (written by him 2026-08-15). Supersedes NEXT_PHASE's FINAL MODEL where they disagree. §9 is the build order — steps 1-4 are shipped, 5-8 are not. |
 | `armor-review.html` | **Armor Review** (served at `/review`, "Armor Review" tab, 2026-11-27): teach the armor engine by example. One card at a time: the piece (and the piece it lost to, side by side), the engine's verdict and its reason; Diego taps Agree / Disagree / Skip, and on Disagree picks what it should be + reason chips + a note. Undo, and a list of everything he disagreed with. Never writes to Bungie or DIM. |
+| `armor-ratings.json` | Gitignored (2026-12-13): his set ratings ON THE PC `{v, ratings:{set:4pc|2pc|dontcare|und}, protect:{set:true}, createdFrom, browserSettled, at}`. The engine, the review page and Apply all read this, never the browser copy. Written by `/api/armor/ratings` only (write-then-rename + `.bak`). |
+| `exotic-usage.json` | Gitignored (2026-12-13): minutes each exotic armor was worn, per class, sampled every 5 min while Destiny runs and the active character is in an activity (not orbit). Feeds the stand-in exotics. |
 | `armor-review.json` | Gitignored: his review answers `{startedAt, seenIds, ratings, answers:{id:{answer,want,chips,note,engine,piece,vs}}, log}`. `seenIds` = every armor id when the review started (anything not in it is a new drop). `ratings` = the latest copy of his browser's `vv-ratings`, so the engine can be re-run with his real ratings. **This is the input for working out his rules.** |
 | `CHECK.cmd` | Double-clickable wrapper for `node tests/guardrails.js`: verifies every locked rule is still implemented. Read-only — never writes to Bungie/DIM, never restarts servers. |
 | `tests/guardrails.js` | The rule-lock test suite (285 checks on 2026-11-27): static code/doc checks plus GET-only checks against the live 8787/3000 servers. `--where` prints LOCAL vs CLOUD session. |
@@ -132,6 +134,35 @@ Core priorities, in his words:
 
 ## What works now (current state)
 
+- **Set controls + stand-in exotics (2026-12-13, DIEGO_RULES §9.2).** Edge-case table, decided case by
+  case, in `docs/NEXT_PHASE.md` ("Design + edge cases").
+  - **Ratings live on the PC** (`armor-ratings.json`, routes `GET/POST /api/armor/ratings`, above the `/api/armor`
+    prefix route). `engineRatings(body)` = the PC copy once it exists, else the body. First run builds it from
+    `armor-review.json`'s copy with every old `ignore` → `und` (the engine already treated them the same, so
+    verdicts didn't move) and the protect list seeded from `DEFAULT_PROTECTED_SETS`. Armor Vault loads from the
+    PC; if this browser's copy differs and `browserSettled` is false it shows a one-time "use this browser's /
+    keep the PC's" box. An empty browser never uploads. Each click POSTs ONE set (patch); replies apply in
+    order (`ratingSeq`). Import → `replace` (confirm). localStorage `vv-ratings` is only a mirror now.
+  - **Buttons:** 4-piece · 2-pc only · **Don't care** (`dontcare`: never a build's target set, but judged —
+    unpicked → junk with the usual nets) · Undecided. Client `compute()` treats `dontcare` like the old ignore.
+  - **"Keep a full set on every class" checkbox** = `protect`. The engine keeps the best piece per class + slot +
+    ARCHETYPE (tier, drop total, then `tieOrder`) unless a build already keeps one there. His DIM junk tags and
+    Armor 2.0 still win.
+  - **Counts per set row** from `armorDeclutter().setCounts` (`{set:{cls:{keep,junk,review,oos}}}`), refreshed
+    700 ms after a click (one engine run ≈ 1 s when the armor cache is warm).
+  - **Stand-in exotics:** a class is *undecided* when he has starred exotics but none in that class (Hunter and
+    Titan today). Score per owned exotic = DIM loadouts × 60 + minutes worn (`exotic-usage.json`); top 3 per
+    class. Targets = up to 3 of its DIM loadouts with Loadout Optimizer stat settings (`parseDimLoadout().statSet`,
+    most constrained first), else his own tuning; none → listed in `standIns[cls].usedNoStats`. Stand-ins
+    solve like a ★ (whole vault + reuse bias). On an undecided class NO legendary is junked by the engine
+    (`oos` "only keeps"), and an untuned stand-in's extra copies are `oos`. Starring any exotic of the class
+    ends it. `parseDimLoadout()` is shared with the DIM draft import; `DIM_LO_TARGETS` is refreshed in
+    `fetchArmor()` from the last GOOD DIM read.
+  - **Bug fixed:** `applyReuseBias()` didn't filter by class (latent until a Hunter build got ★ treatment).
+  - **`tieOrder`** (sticky ties): in a DIM loadout › tagged keep/favorite › locked › upgraded › id.
+  - Live result (his vault, 839 pieces): junk 131→77, keep 371→466, oos 297→276, review 40→20.
+    No piece picked across classes. 8 of the 9 cards where he answered "keep" now agree. 8 cards he'd agreed
+    with changed (mostly to keep) and come back as "Engine changed its mind". 301 guardrail checks green.
 - **Armor engine rules learned from review batch 1 (2026-11-27, DIEGO_RULES §9.1).**
   - **Drop stats:** `fetchArmor()` now adds `ds` / `dtot` = `dropStatsOf(base, archetype, tier)`.
     Masterwork and Balanced Tuning plugs carry only conditionally-active investment stats (the

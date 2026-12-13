@@ -289,7 +289,33 @@ async function fetchOk(url, ms) {
     } catch { dsOk = false; }
     check('Rule 1: armor compares DROP stats (masterwork + Balanced Tuning stripped)', dsOk);
     has('vault-verdict.js', 'items = items.map((it) => (it.ds ?', 'Rule 1: armorDeclutter runs on drop stats');
-    has('vault-verdict.js', /PROTECTED_SETS = \["Atheon's Memory", 'Swordmaster', 'Sage Protector'\]/, 'Rule 2: one full Atheon\'s Memory / Swordmaster / Sage Protector set kept per class');
+    has('vault-verdict.js', /DEFAULT_PROTECTED_SETS = \["Atheon's Memory", 'Swordmaster', 'Sage Protector'\]/, 'Rule 2: Atheon\'s Memory / Swordmaster / Sage Protector seed the "keep a full set" checkbox');
+
+    // 2026-12-13: set controls + stand-in exotics (edge-case table in docs/NEXT_PHASE.md)
+    const crFn = (src.match(/const cleanRatings = [\s\S]*?\r?\n};\r?\n/) || [''])[0];
+    let crOk = false;
+    try {
+      const f = new Function('RATING_VALUES', crFn + '; return cleanRatings;')(['4pc', '2pc', 'dontcare', 'und']);
+      const r = f({ A: 'ignore', B: '4pc', C: 'dontcare', D: 'bogus' });
+      crOk = r.A === 'und' && r.B === '4pc' && r.C === 'dontcare' && !('D' in r);
+    } catch { crOk = false; }
+    check('Old "Ignore" ratings migrate to Undecided (same engine verdicts), unknown values dropped', crOk);
+    const rr = src.indexOf("startsWith('/api/armor/ratings')");
+    check('Set-ratings route sits above the /api/armor prefix route', rr > 0 && ar > 0 && rr < ar);
+    has('vault-verdict.js', "error: 'nothing to migrate'", 'An empty browser can never upload (migrate) blank ratings');
+    has('vault-verdict.js', 'refusing to replace your ratings with an empty list', 'Ratings can never be replaced with an empty list');
+    has('vault-verdict.js', "error: 'no ratings on the PC yet'", '"Keep the PC\'s" never writes an empty ratings file');
+    has('vault-verdict.js', 'const R = engineRatings(ratings);', 'Apply runs on the PC ratings (same as the preview), never a browser copy');
+    has('vault-verdict.js', "const k = `${it.cls}|${it.slot}|${it.a || '—'}`;", 'Protected sets keep one piece per class + slot + archetype');
+    has('vault-verdict.js', 'if (undecided(it.cls)) {', 'A class with no ★ exotic is never junked by the engine (stand-ins only keep)');
+    has('vault-verdict.js', "if (guessOnly) { say(c.id, 'oos'", 'Extra copies of an untuned stand-in exotic are never junked');
+    has('vault-verdict.js', 'pool.filter((i) => i.cls === build.cls && i.slot === slot && !i.x && keptIds.has(i.id)', 'Reuse bias only reuses pieces of the SAME class (2026-12-13 bug)');
+    has('vault-verdict.js', "|| (['keep', 'favorite'].includes(b.tag) ? 1 : 0)", 'Ties between identical pieces stick to the copy already tagged keep/favorite');
+    has('vault-verdict.js', 'act.hash === ORBIT_ACTIVITY_HASH', 'Exotic usage is not counted in orbit / character select');
+    has('.gitignore', 'armor-ratings.json', 'Set ratings file is never committed');
+    has('.gitignore', 'exotic-usage.json', 'Exotic usage log is never committed');
+    hasNot('vault-verdict.html', /data-r="ignore"/, 'Armor Vault no longer offers the ambiguous Ignore button');
+    has('vault-verdict.html', 'pushRating({set:nm,rating:seg.dataset.r})', 'Armor Vault saves each rating click to the PC');
     has('vault-verdict.js', "'Collective Psyche': ['solar', 'strand', 'prism']", 'Rule 3: Collective Psyche judged only by Solar/Strand/Prismatic builds');
     has('vault-verdict.js', 'None of the ${rows.length} builds that use', 'Rule 4: junk reasons name every build that passed on the piece');
   }

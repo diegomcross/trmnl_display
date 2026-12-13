@@ -500,3 +500,18 @@ Put to him as one sentence each; his reply, verbatim: *"yes to 1, 3 and 4"*, the
    loadouts; one with none on record stays unrestricted. Add sets here as he names them.
 4. **Junk reasons name every build that passed on the piece**, not only the first (*"why is it only
    judging dawn chorus?"*). Wording only.
+
+### 9.2 Set controls + stand-in exotics (2026-12-13), BUILT
+- *"there's a section of the webpage where I select which armor I want to keep 2 pieces, 4 pieces (we're
+  missing one where I say that I don't care for that set). We could have a check box that says "keep this
+  set for all classes" - any other suggestion?"* → **Don't care** button (replaces Ignore; the 23 old Ignore
+  sets became Undecided, since the engine already read Ignore as "leave alone"), the **"Keep a full set on every
+  class"** checkbox (one piece per slot per ARCHETYPE), ratings saved on the PC, keep/junk counts per set.
+- *"is the tool able to track which exotics I use most and base off of that until I make a decision on the
+  other classes?"* → stand-in exotics (DIM loadouts + equip log) for any class with no ★ exotic. **They may only
+  keep, never junk.** Starring an exotic of that class hands the class back to him.
+- *"Yes, build it. But I'm afraid you're not taking in consideration the off ways the tool will work. We design
+  things like this, but you're so quick to get it done that I don't see you considering fringe cases."* →
+  **Standing rule: list the edge cases, decide each one, show him, test each one** (docs/NEXT_PHASE.md table).
+- Still open: his own DIM junk tag vs a protected set (today his tag wins, §4). He disagreed on a junk-tagged
+  Luminopotent Cuirass; ask before changing.

@@ -81,3 +81,8 @@ watchdog.log.old
 # Armor Review answers (Diego's teach-by-example feedback, 2026-11-27) — his data, never committed
 armor-review.json
 armor-review.json.bak
+armor-ratings.json
+armor-ratings.json.bak
+armor-ratings.json.tmp
+exotic-usage.json
+exotic-usage.json.bak

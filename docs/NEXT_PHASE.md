@@ -4,7 +4,82 @@
 > "What works now" and delete it here. Older dated entries live in
 > `docs/NEXT_PHASE_HISTORY.md` — history, not instructions.
 
-## Where we are (2026-11-27, latest — batch 1 read, rules 1-4 built; next: his batch 2)
+## Where we are (2026-12-13, built — set controls + stand-in exotics live; see HANDOFF)
+
+Everything in the table below is BUILT, tested in headless Edge (banner, one-set saves, checkbox,
+counts, 1440 + 390 px, 0 console errors) and covered by `tests/guardrails.js` (301 / 0).
+Open:
+1. **Weapon Watch can't find a dungeon's loot** (Diego 2026-12-13, verbatim: *"I opened the WEAPON WATCH
+   and typed GHOSTS OF THE DEEP and it only shows one weapon NO SURVIVORS, and another weapon RAPACIOUS
+   APPETITE that doesn't drop from that dungeon. So you also need to fix this, the tool should also be able
+   to understand typos on the name of the dungeon, find the correct weapon loot for that activity and current
+   and correct perks that roll in that drop. Can confidently do that?"*). Found: search matches the
+   collectible `sourceString` only; the reissued GotD weapons are labelled "Rite of the Nine" in Bungie's
+   data, while older retired hashes keep the "Ghosts of the Deep" label. Death Before Disgrace isn't in
+   `/api/weapon-pools` at all. Needs: typo-tolerant search, activity → loot from Bungie's own activity
+   data (not only the source label), newest hash wins for perks, and "not sure" shown instead of guessing.
+2. His Chrome still has to answer the one-time "browser vs PC ratings" box, if they differ (test restored).
+3. Hunter / Titan ★: stand-ins cover them until he stars exotics there.
+4. DIM junk tag vs protected set: BLOCKED: awaiting Diego (DIEGO_RULES §9.2).
+
+## Design (2026-12-13) — batch 2 read; set controls + stand-in exotics
+
+Batch 2 (22 answers): 15 agree, 7 disagree, all "The set bonus matters to me" — 4 Hunter Atheon's
+Memory pieces of other archetypes, 2 Hunter Luminopotent chests (one DIM-junk-tagged), 1 Warlock
+Thunderhead chest (rated Ignore). Diego, verbatim:
+- *"there's a section of the webpage where I select which armor I want to keep 2 pieces, 4 pieces
+  (we're missing one where I say that I don't care for that set). We could have a check box that
+  says "keep this set for all classes" - any other suggestion?"*
+- *"is the tool able to track which exotics I use most and base off of that until I make a decision
+  on the other classes?"*
+- *"Yes, build it. But I'm afraid you're not taking in consideration the off ways the tool will
+  work."* → every case below is decided up front and covered by a test or a scripted run.
+
+### Design + edge cases (decided 2026-12-13)
+**A. Set ratings move to the PC (`armor-ratings.json`, gitignored).**
+| Case | Decision |
+|---|---|
+| File missing at startup | Created from the copy in `armor-review.json` (his Chrome sent it). |
+| Browser copy differs from the PC copy | One-time banner on Armor Vault: use this browser's / keep the PC's. Never silent. |
+| Browser with EMPTY storage (phone, new profile) | Never uploads; just reads the PC copy. |
+| Two tabs open | Each click writes ONE set (patch), not the whole map, so tabs don't overwrite each other. |
+| Old page still open (sends `ratings` in the body) | Server ignores body ratings once the file exists — preview, review and Apply all use the PC copy, so what he previews is what Apply does. |
+| Import ratings button | Kept; it replaces the PC copy (with confirm). Export includes protect flags. |
+| Corrupt/blank file | `saveJsonSafe` .bak + refuses to blank; load falls back to .bak. |
+**B. "Don't care" replaces Ignore.** Ignore was treated as "leave alone" (same as Undecided).
+| Case | Decision |
+|---|---|
+| His 23 existing Ignore sets | Become **Undecided** — engine verdicts identical. He re-picks Don't care himself. |
+| Don't care piece no build uses | Junk, with the usual nets (DIM loadout / favorite tag / last legendary in slot → review). |
+| Don't care piece a build uses for its stats | Keep. |
+| Don't care on a class with no judging (no ★, see C) | Left alone, never junk. |
+| Don't care + protected | Protected copies kept; the rest judged as Don't care. |
+| A watched build that names the set | The build wins (keeps what it picks). |
+**C. "Keep a full set on every class" checkbox** (replaces the hard-coded list; seeded ticked for
+Atheon's Memory, Swordmaster, Sage Protector). Keeps the best piece **per slot per archetype**.
+| Case | Decision |
+|---|---|
+| Exact duplicates (same slot + archetype) | Best kept (tier, drop total, in a loadout, upgraded, then id so it never flip-flops); rest judged normally. |
+| Low-tier piece is the only one of its archetype | Kept (it is the only copy of that archetype). |
+| Piece HE junk-tagged in DIM | His tag still wins (DIEGO_RULES §4). Not changed — the 2026-08-23 bulk tags are still his open question. |
+| Armor 2.0 piece of a protected set | Still junk (legacy rule). |
+| Class with no ★ exotic | Protection still applies. |
+| Set unrated / Undecided / Don't care | Protection applies regardless of rating. |
+**D. Stand-in exotics for a class with NO ★ exotic** (today Hunter and Titan).
+| Case | Decision |
+|---|---|
+| Source of "use" | DIM loadouts (count) + an equip log from now on (5-min samples while Destiny runs and a character is in an activity). Score = loadouts × 60 + minutes. Top 3 per class. |
+| Stats a stand-in aims for | The stat priorities + minimums he set in that DIM loadout (Loadout Optimizer). Up to 3 loadouts per exotic. A loadout with no stat settings is skipped; his own exotic tuning is used if set. |
+| Exotic used but no stats known anywhere | Not a stand-in (listed as "used, no stats — tune it"). |
+| Exotic in loadouts but no longer owned | Ignored. |
+| What stand-ins may do | **Only keep.** On a class with no ★ exotic no legendary is junked by the engine (his own DIM junk tags and Armor 2.0 still are). Their extra exotic copies are left alone. |
+| He stars ANY exotic of that class | That class is his: stand-ins stop and normal judging (junk included) starts. Warned in the exotics panel. |
+| AFK in orbit with Destiny open | NOT counted (orbit and character select are skipped); AFK inside an activity still counts. |
+| PC asleep / Bungie down / DIM down | No sample / last good loadouts kept. |
+| Classes with ★ exotics (Warlock) | Unchanged. |
+**E. Keep / junk counts on each set row**, per class, from the server preview; refreshed after each click.
+
+## Where we were (2026-11-27, latest — batch 1 read, rules 1-4 built; next: his batch 2)
 
 He answered batch 1 and confirmed four rules, which are built and live (details under "Batch 1 read"
 below). Next: wait for batch 2, then read its answers, the "Engine changed its mind" cards first.

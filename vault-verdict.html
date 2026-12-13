@@ -78,6 +78,12 @@ details.panel[open] summary::after{content:" –"}
 .seg button.on2{background:rgba(207,174,66,.2);color:var(--gold);border-color:var(--gold)}
 .seg button.onI{background:rgba(255,106,82,.18);color:var(--junk);border-color:var(--junk)}
 .seg button.onU{background:rgba(169,127,214,.18);color:var(--und);border-color:var(--und)}
+.prot{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--mut);cursor:pointer}
+.prot input{accent-color:var(--gold);width:16px;height:16px}
+.prot.on{color:var(--gold)}
+.scount{margin-top:6px;font-size:11.5px;color:var(--dim)}
+.scount b.k{color:var(--keep)} .scount b.j{color:var(--junk)}
+.syncbox{margin-top:10px;padding:10px;border:1px solid var(--gold);background:rgba(207,174,66,.08);font-size:12.5px}
 .savenote{font-size:10.5px;color:var(--dim);margin-top:8px}
 /* exotic favorite-stat toggles */
 .xseg{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
@@ -138,7 +144,8 @@ details.panel[open] summary::after{content:" –"}
 
 <details class="panel" id="setPanel">
   <summary>Set bonuses — rate what matters to you</summary>
-  <p class="savenote">4-pc: keep full slot coverage per archetype+tertiary · 2-pc: keep best per slot+archetype (enough to wear any two) · Ignore: pieces survive only if they beat everything globally for the 180 target · Undecided: protected + flagged. Ratings save automatically.</p>
+  <p class="savenote"><b>4-piece</b> / <b>2-pc only</b>: builds aim for that bonus · <b>Don't care</b>: the bonus doesn't matter — a piece stays only if a build uses it for its stats, otherwise it's junk · <b>Undecided</b>: left alone until you choose. <b>Keep a full set on every class</b>: always keeps the best piece of each archetype in every slot, on every class, whatever the rating. Saved on the PC, so every page and your phone see the same ratings.</p>
+  <div id="ratingsSync"></div>
   <div class="bar" style="margin-top:8px">
     <button class="btn sm" id="expBtn">Export ratings</button>
     <button class="btn sm" id="impBtn">Import ratings</button>
@@ -215,10 +222,12 @@ const STATN = {w:'Wpn',h:'Hlth',c:'Cls',g:'Grn',s:'Spr',m:'Mel'};
 const TERS = ['Weapons','Health','Class','Grenade','Super','Melee'];
 const TAGRANK = {favorite:3,keep:2,'':1,infuse:1,junk:0};
 const isClassItem = s => ['Bond','Cloak','Mark'].includes(s);
-const RLBL = {'4pc':'4-piece','2pc':'2-pc only','ignore':'Ignore','und':'Undecided'};
+const RLBL = {'4pc':'4-piece','2pc':'2-pc only','dontcare':"Don't care",'und':'Undecided'};
 
 // ---------- persistence ----------
-let ratings = {};    // set name -> 4pc|2pc|ignore|und   (still browser-only — see NEXT_PHASE)
+let ratings = {};    // set name -> 4pc|2pc|dontcare|und — the PC copy (armor-ratings.json), mirrored to localStorage
+let PROTECT = {};    // set name -> true = "Keep a full set on every class"
+let RATINGS_SERVER = false, SETCOUNTS = null;
 let exoFavs = {};    // exotic name -> array of stat keys, e.g. ['s','c']
 let exoFloors = {};  // exotic name -> per-exotic stat-floor override (number) | undefined = inherit
 let exoStars = {};   // exotic name -> true = one of Diego's FAVORITE exotics (max MAXFAV)
@@ -250,7 +259,77 @@ async function saveStore(key,obj){
   try{ if(window.storage){ await window.storage.set(key,s); return; } }catch(e){}
   try{ localStorage.setItem(key,s); }catch(e){}
 }
-const saveRatings=()=>saveStore('vv-ratings',ratings);
+const saveRatings=()=>saveStore('vv-ratings',ratings);   // local mirror only — the PC copy is the real one
+
+// ---------- set ratings on the PC (2026-12-13) ----------
+// Edge cases (docs/NEXT_PHASE.md table A): an EMPTY browser never uploads; a browser whose copy
+// differs gets a one-time choice (never silent); each click saves ONE set, so two tabs can't
+// overwrite each other; replies are applied in order (a slow old reply can't undo a newer click).
+let PENDING_LOCAL=null, SYNC_DIFF=[], ratingSeq=0, countsTimer=null;
+const normR=r=>{ const o={}; for(const [k,v] of Object.entries(r||{})){ const x=v==='ignore'?'und':v; if(x) o[k]=x; } return o; };
+async function loadRatingsFromPC(){
+  const local=normR(ratings);
+  const s=await getJSON('/api/armor/ratings').catch(()=>null);
+  if(!s||!('exists' in s)) return;                       // older server: stay browser-only
+  RATINGS_SERVER=true;
+  if(!s.exists){
+    if(Object.keys(local).length){
+      const d=await getJSON('/api/armor/ratings',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({migrate:local})}).catch(()=>null);
+      if(d&&d.exists){ ratings=d.ratings; PROTECT=d.protect||{}; saveRatings(); }
+    }
+    return;
+  }
+  ratings=s.ratings||{}; PROTECT=s.protect||{};
+  const diff=[...new Set([...Object.keys(local),...Object.keys(ratings)])].filter(k=>(local[k]||'und')!==(ratings[k]||'und'));
+  if(!s.browserSettled && Object.keys(local).length && diff.length){ PENDING_LOCAL=local; SYNC_DIFF=diff; renderSync(); return; }
+  if(!s.browserSettled) pushRating({settle:true});
+  saveRatings();
+}
+function renderSync(){
+  const box=$('ratingsSync'); if(!box) return;
+  if(!PENDING_LOCAL){ box.innerHTML=''; return; }
+  const rows=SYNC_DIFF.slice(0,12).map(k=>`<div>${esc(k)}: this browser <b>${RLBL[PENDING_LOCAL[k]||'und']}</b> · PC <b>${RLBL[ratings[k]||'und']}</b></div>`).join('');
+  box.innerHTML=`<div class="syncbox"><b>Your set ratings in this browser differ from the ones saved on the PC</b> for ${SYNC_DIFF.length} set${SYNC_DIFF.length>1?'s':''}. Which should win? (asked once)
+    <div style="margin:6px 0">${rows}${SYNC_DIFF.length>12?`<div>…and ${SYNC_DIFF.length-12} more</div>`:''}</div>
+    <div class="bar"><button class="btn sm" data-sync="browser">Use this browser's</button><button class="btn sm" data-sync="pc">Keep the PC's</button></div></div>`;
+  $('setPanel').open=true;
+}
+async function settleRatings(which){
+  if(which==='browser') await pushRating({replace:{ratings:PENDING_LOCAL}});
+  else await pushRating({settle:true});
+  PENDING_LOCAL=null; SYNC_DIFF=[]; renderSync(); saveRatings();
+  const keep=$('setPanel').open; render(); $('setPanel').open=keep;
+}
+async function pushRating(body){
+  if(!RATINGS_SERVER) return;
+  const my=++ratingSeq;
+  try{
+    const d=await getJSON('/api/armor/ratings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(d&&d.ok===false) throw new Error(d.error||'not saved');
+    if(my===ratingSeq&&d&&d.ratings){ ratings=d.ratings; PROTECT=d.protect||{}; if(!PENDING_LOCAL) saveRatings(); }
+    refreshSetCounts();
+  }catch(err){ alert('Could not save that on the PC: '+err.message+'. Nothing was changed — try again.'); }
+}
+// keep / junk counts per class on each set row, from the server's real engine (debounced)
+function refreshSetCounts(){
+  if(!RATINGS_SERVER) return;
+  clearTimeout(countsTimer);
+  countsTimer=setTimeout(async()=>{
+    try{
+      const d=await getJSON('/api/armor/declutter',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      if(d&&d.setCounts){ SETCOUNTS=d.setCounts; const keep=$('setPanel').open; renderSets(); $('setPanel').open=keep; }
+    }catch(e){}
+  },700);
+}
+function setCountLine(nm){
+  const c=SETCOUNTS&&SETCOUNTS[nm]; if(!c) return '';
+  const parts=['Warlock','Hunter','Titan'].filter(k=>c[k]).map(k=>{
+    const x=c[k], alone=x.oos+x.review;
+    return `${k}: <b class="k">${x.keep} keep</b>${x.junk?` · <b class="j">${x.junk} junk</b>`:''}${alone?` · ${alone} left alone`:''}`;
+  });
+  return parts.length?`<div class="scount">${parts.join(' &nbsp;|&nbsp; ')}</div>`:'';
+}
 const starCount=()=>Object.values(exoStars).filter(Boolean).length;
 const exoPayload=()=>{
   const p={};
@@ -323,7 +402,7 @@ function compute(o){
     else{
       const r = rateOf(it.sb);
       it.pend = (r==='und' && !!it.sb);
-      if(r==='ignore')      key = `L|${it.cls}|${slot}|${it.a}|${it.ter}|`;              // global stat pool
+      if(r==='ignore'||r==='dontcare') key = `L|${it.cls}|${slot}|${it.a}|${it.ter}|`;   // global stat pool
       else if(r==='2pc')    key = `L|${it.cls}|${slot}|${it.a}|2|${it.sb}`;              // per slot+archetype
       else                  key = `L|${it.cls}|${slot}|${it.a}|${it.ter}|${it.sb}`;      // 4pc / undecided: full split
     }
@@ -343,7 +422,7 @@ function compute(o){
       : (arr.length>1?`Best of ${arr.length} in this niche.`:'Only piece in this niche.');
     if(best.x && !bf.length) best.why += ' <u>No favorite stat set — tune it in the exotics panel.</u>';
     if(r==='2pc') best.why += ' Held for the 2-piece bonus.';
-    if(r==='ignore'&&best.sb) best.why += ' Set ignored — earning its slot on stats alone.';
+    if((r==='ignore'||r==='dontcare')&&best.sb) best.why += " You don't care about this set — earning its slot on stats alone.";
     if(best.pend) best.why += ' <u>Set rating pending — decide in the set panel.</u>';
     if(best.t<5) best.why += ' Sub-Tier 5 — a farmable upgrade exists (kept until a better roll drops).';
     for(let i=1;i<arr.length;i++){
@@ -457,9 +536,11 @@ function renderSets(){
       <div class="seg" data-set="${nm}">
         <button class="${r==='4pc'?'on4':''}" data-r="4pc">4-piece</button>
         <button class="${r==='2pc'?'on2':''}" data-r="2pc">2-pc only</button>
-        <button class="${r==='ignore'?'onI':''}" data-r="ignore">Ignore</button>
+        <button class="${r==='dontcare'?'onI':''}" data-r="dontcare">Don't care</button>
         <button class="${r==='und'?'onU':''}" data-r="und">Undecided</button>
       </div>
+      <label class="prot ${PROTECT[nm]?'on':''}"><input type="checkbox" data-prot="${nm.replace(/"/g,'&quot;')}" ${PROTECT[nm]?'checked':''}> Keep a full set on every class</label>
+      ${setCountLine(nm)}
     </div>`;
   }).join('');
 }
@@ -654,7 +735,11 @@ function card(i){
 // ---------- events ----------
 document.body.addEventListener('click',e=>{
   const seg=e.target.closest('.seg button');
-  if(seg){ ratings[seg.parentElement.dataset.set]=seg.dataset.r; saveRatings(); const keep=$('setPanel').open; render(); $('setPanel').open=keep; return; }
+  if(seg){ const nm=seg.parentElement.dataset.set; ratings[nm]=seg.dataset.r; saveRatings(); pushRating({set:nm,rating:seg.dataset.r}); const keep=$('setPanel').open; render(); $('setPanel').open=keep; return; }
+  const pr=e.target.closest('[data-prot]');
+  if(pr){ const nm=pr.dataset.prot; if(pr.checked) PROTECT[nm]=true; else delete PROTECT[nm]; pushRating({set:nm,protect:pr.checked}); const keep=$('setPanel').open; render(); $('setPanel').open=keep; return; }
+  const sy=e.target.closest('[data-sync]');
+  if(sy){ settleRatings(sy.dataset.sync); return; }
   const sb2=e.target.closest('[data-exostar]');
   if(sb2){
     const nm=sb2.dataset.exostar;
@@ -706,12 +791,16 @@ $('setSel').onchange=e=>{F.set=e.target.value;shown=60;render();};
 $('q').oninput=e=>{F.q=e.target.value;shown=60;render();};
 ['oSyn','oHp','oFav','oLo'].forEach(id=>$(id).onchange=()=>{shown=60;render();});
 $('more').onclick=()=>{shown+=60;render();};
-$('expBtn').onclick=()=>{ copyText(JSON.stringify({ratings,exoFavs,exoFloors}), $('expBtn'), 'Ratings copied ✓'); };
+$('expBtn').onclick=()=>{ copyText(JSON.stringify({ratings,protect:PROTECT,exoFavs,exoFloors}), $('expBtn'), 'Ratings copied ✓'); };
 $('impBtn').onclick=()=>{ const s=prompt('Paste exported ratings JSON:'); if(!s)return;
   try{ const d=JSON.parse(s);
-    if(d.ratings||d.exoFavs){ ratings=d.ratings||ratings; exoFavs=d.exoFavs||exoFavs; exoFloors=d.exoFloors||exoFloors; }
-    else ratings=d;   // legacy export: plain set-ratings map
-    saveRatings(); saveFavs(); render();
+    let r2, p2=null;
+    if(d.ratings||d.exoFavs){ r2=d.ratings||ratings; p2=d.protect||null; exoFavs=d.exoFavs||exoFavs; exoFloors=d.exoFloors||exoFloors; }
+    else r2=d;   // legacy export: plain set-ratings map
+    for(const k of Object.keys(r2)) if(r2[k]==='ignore') r2[k]='und';   // old Ignore meant "leave alone"
+    if(RATINGS_SERVER && !confirm('Replace the set ratings saved on the PC with the pasted ones?')) return;
+    ratings=r2; if(p2) PROTECT=p2;
+    saveRatings(); saveFavs(); if(RATINGS_SERVER) pushRating({replace:{ratings,protect:p2||undefined}}); render();
   }catch(e){ alert('Invalid JSON'); } };
 
 function exportQ(kind,btn){
@@ -763,7 +852,9 @@ $('refreshBtn').onclick=()=>loadData(true);
     } else applyExoticsFromServer(srv.exotics);
   }
   try{ const a=await getJSON('/api/auto'); if(a&&a.cfg&&a.cfg.thr&&a.cfg.thr.statFloor!=null) GFLOOR=a.cfg.thr.statFloor; }catch(e){}
+  await loadRatingsFromPC();
   loadData(false);
+  refreshSetCounts();
   window.GRELOAD=()=>loadData(false);   // banner "Updated" chip / auto-refresh hook
 })();
 </script>

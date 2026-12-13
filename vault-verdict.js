@@ -553,7 +553,8 @@ async function dimReadLoadouts(e) {
 // How many DIM loadouts each instance appears in. Cached — fetchArmor runs on every armor
 // request and this is a second DIM round-trip. Falls back to the last good map on failure so a
 // DIM blip can never silently drop the "in a loadout" safety net to zero.
-let DIM_LO_COUNT = {}, DIM_LO_AT = 0;
+let DIM_LO_COUNT = {}, DIM_LO_AT = 0, DIM_LO_RAW = null;   // RAW = last good loadout list (stand-ins)
+let DIM_LO_TARGETS = [];   // parsed loadouts with an exotic armor piece — see fetchArmor / armorDeclutter
 async function dimLoadoutCounts(e, maxAgeMs = 120000) {
   if (DIM_OFF) return DIM_LO_COUNT;
   if (Date.now() - DIM_LO_AT < maxAgeMs) return DIM_LO_COUNT;
@@ -565,7 +566,7 @@ async function dimLoadoutCounts(e, maxAgeMs = 120000) {
         if (it && it.id) out[it.id] = (out[it.id] || 0) + 1;
       }
     }
-    DIM_LO_COUNT = out; DIM_LO_AT = Date.now();
+    DIM_LO_COUNT = out; DIM_LO_AT = Date.now(); DIM_LO_RAW = los;
   } catch (err) { console.warn('DIM loadout read failed, keeping last counts:', err.message); }
   return DIM_LO_COUNT;
 }
@@ -573,51 +574,62 @@ async function dimLoadoutCounts(e, maxAgeMs = 120000) {
 // Map DIM loadouts → DRAFT builds (Diego 2026-07-12: import as drafts; watch stays OFF
 // until he opens each draft, refines the goals, and saves). Subclass plugs are classified
 // BY THEIR pc (never socket index); stasis totems/trinkets fold to aspects/fragments.
+const CLS_BY_TYPE = { 0: 'Titan', 1: 'Hunter', 2: 'Warlock' };
+// One DIM loadout → {cls, plugs, elem, exotic, prio, min, max, statSet}. Shared by the draft
+// import below and the armor engine's stand-in exotics (2026-12-13), so both read a loadout the
+// same way. statSet = he actually set stats in DIM's Loadout Optimizer (a minimum, or an order
+// that isn't DIM's default) — a loadout without that tells us nothing about stats.
+function parseDimLoadout(lo, man) {
+  const cls = CLS_BY_TYPE[lo.classType] || null;
+  const plugs = { super: 0, grenade: 0, melee: 0, classAbility: 0, movement: 0, aspects: [], fragments: [] };
+  let elem = '';
+  for (const eq of (lo.equipped || [])) {
+    const so = eq.socketOverrides; if (!so) continue;
+    for (const ph of Object.values(so)) {
+      const p = man.items[ph]; const pc = (p && p.pc) || '';
+      const m = pc.match(/^(?:titan|hunter|warlock|shared)\.(arc|solar|void|strand|stasis|prism)\.(\w+)$/);
+      if (!m) continue;
+      elem = elem || m[1];
+      const kind = m[2];
+      if (kind === 'supers') plugs.super = ph;
+      else if (kind === 'grenades' || kind === 'prism_grenade') plugs.grenade = plugs.grenade || ph;
+      else if (kind === 'melee') plugs.melee = ph;
+      else if (kind === 'class_abilities') plugs.classAbility = ph;
+      else if (kind === 'movement') plugs.movement = ph;
+      else if (kind === 'aspects' || kind === 'totems') { if (plugs.aspects.length < 2) plugs.aspects.push(ph); }
+      else if (kind === 'fragments' || kind === 'trinkets') plugs.fragments.push(ph);
+    }
+  }
+  let exotic = { hash: 0, slot: '', n: '' };
+  for (const eq of (lo.equipped || [])) {
+    const d = man.items[eq.hash];
+    if (d && d.it === 2 && d.tt === 6 && BUCKET[d.b]) { exotic = { hash: eq.hash, slot: BUCKET[d.b], n: d.n }; break; }
+  }
+  // DIM statConstraints: array order = priority; Armor 3.0 DIM uses minStat/maxStat,
+  // legacy loadouts carry minTier/maxTier (×10). Unlisted stats append in default order.
+  const prio = [], min = {}, max = {};
+  const scs = lo.parameters?.statConstraints || [];
+  for (const sc of scs) {
+    const k = STAT[sc.statHash]; if (!k || prio.includes(k)) continue;
+    prio.push(k);
+    if (sc.minStat != null) min[k] = sc.minStat; else if (sc.minTier != null) min[k] = sc.minTier * 10;
+    if (sc.maxStat != null) max[k] = sc.maxStat; else if (sc.maxTier != null && sc.maxTier < 20) max[k] = sc.maxTier * 10;
+  }
+  for (const k of STATKEYS) if (!prio.includes(k)) prio.push(k);
+  const statSet = scs.length > 0 && (Object.values(min).some((v) => v > 0) || prio.join('') !== STATKEYS.join(''));
+  return { cls, plugs, elem, exotic, prio, min, max, statSet };
+}
+
 async function importDimLoadouts(e) {
   const man = await loadManifest(e);
   const louts = await dimReadLoadouts(e);
   const builds = loadBuilds();
-  const CLSBY = { 0: 'Titan', 1: 'Hunter', 2: 'Warlock' };
   const imported = [], skipped = [];
   for (const lo of louts) {
     if (!lo || !lo.id) continue;
     if (builds.some((b) => b.dimId === lo.id)) { skipped.push({ name: lo.name || '?', reason: 'already imported' }); continue; }
-    const cls = CLSBY[lo.classType];
+    const { cls, plugs, elem, exotic, prio, min, max } = parseDimLoadout(lo, man);
     if (!cls) { skipped.push({ name: lo.name || '?', reason: 'any-class loadout (no class)' }); continue; }
-    const plugs = { super: 0, grenade: 0, melee: 0, classAbility: 0, movement: 0, aspects: [], fragments: [] };
-    let elem = '';
-    for (const eq of (lo.equipped || [])) {
-      const so = eq.socketOverrides; if (!so) continue;
-      for (const ph of Object.values(so)) {
-        const p = man.items[ph]; const pc = (p && p.pc) || '';
-        const m = pc.match(/^(?:titan|hunter|warlock|shared)\.(arc|solar|void|strand|stasis|prism)\.(\w+)$/);
-        if (!m) continue;
-        elem = elem || m[1];
-        const kind = m[2];
-        if (kind === 'supers') plugs.super = ph;
-        else if (kind === 'grenades' || kind === 'prism_grenade') plugs.grenade = plugs.grenade || ph;
-        else if (kind === 'melee') plugs.melee = ph;
-        else if (kind === 'class_abilities') plugs.classAbility = ph;
-        else if (kind === 'movement') plugs.movement = ph;
-        else if (kind === 'aspects' || kind === 'totems') { if (plugs.aspects.length < 2) plugs.aspects.push(ph); }
-        else if (kind === 'fragments' || kind === 'trinkets') plugs.fragments.push(ph);
-      }
-    }
-    let exotic = { hash: 0, slot: '', n: '' };
-    for (const eq of (lo.equipped || [])) {
-      const d = man.items[eq.hash];
-      if (d && d.it === 2 && d.tt === 6 && BUCKET[d.b]) { exotic = { hash: eq.hash, slot: BUCKET[d.b], n: d.n }; break; }
-    }
-    // DIM statConstraints: array order = priority; Armor 3.0 DIM uses minStat/maxStat,
-    // legacy loadouts carry minTier/maxTier (×10). Unlisted stats append in default order.
-    const prio = [], min = {}, max = {};
-    for (const sc of (lo.parameters?.statConstraints || [])) {
-      const k = STAT[sc.statHash]; if (!k || prio.includes(k)) continue;
-      prio.push(k);
-      if (sc.minStat != null) min[k] = sc.minStat; else if (sc.minTier != null) min[k] = sc.minTier * 10;
-      if (sc.maxStat != null) max[k] = sc.maxStat; else if (sc.maxTier != null && sc.maxTier < 20) max[k] = sc.maxTier * 10;
-    }
-    for (const k of STATKEYS) if (!prio.includes(k)) prio.push(k);
     const b = upsertBuild({
       name: lo.name || 'DIM loadout', cls, classType: lo.classType, elem: elem || 'solar',
       plugs, exotic, prio, min, max, watch: false, draft: true, src: 'dim', dimId: lo.id, notes: lo.notes || '',
@@ -1012,6 +1024,13 @@ async function fetchArmor(e) {
     if (!sd) continue;
     const p2 = sd.perks.find((p) => p.count === 2), p4 = sd.perks.find((p) => p.count === 4);
     setsOut[i.sb] = { src: curatedSrc(i.sb) || sd.src || '', p2: [p2?.n || '2-piece', p2?.d || ''], p4: [p4?.n || '4-piece', p4?.d || ''] };
+  }
+  // Stand-in exotic sources (2026-12-13): every DIM loadout that wears an exotic armor piece.
+  // DIM_LO_RAW is the last GOOD read, so a DIM blip keeps yesterday's list instead of emptying it.
+  if (DIM_LO_RAW) {
+    DIM_LO_TARGETS = DIM_LO_RAW.filter((lo) => lo && lo.id)
+      .map((lo) => ({ dimId: lo.id, name: lo.name || 'DIM loadout', ...parseDimLoadout(lo, man) }))
+      .filter((t) => t.cls && t.exotic.hash);
   }
   return { items: out, sets: setsOut, fetchedAt: new Date().toISOString(), account: `${m.membershipType}/${m.membershipId}` };
 }
@@ -1794,7 +1813,9 @@ function applyReuseBias(champ, build, pool, sb, keptIds) {
     if (cur && keptIds.has(cur.id)) continue;                       // already reusing a kept piece
     // a slot locked to the target set must stay in that set, or the 4pc bonus breaks
     const locked = champ.lockedSetSlots && champ.lockedSetSlots.has(slot) && sb && sb.name;
-    const cands = pool.filter((i) => i.slot === slot && !i.x && keptIds.has(i.id)
+    // SAME CLASS ONLY (bug found 2026-12-13): keptIds holds every class's keeps, so without this a
+    // Hunter build could "reuse" a Warlock gauntlet. Latent until a Hunter build got ★ treatment.
+    const cands = pool.filter((i) => i.cls === build.cls && i.slot === slot && !i.x && keptIds.has(i.id)
       && (!locked || i.sb === sb.name));
     if (!cands.length) continue;
     const best = cands.slice().sort((a, b) => pieceScoreB(b, champ.W) - pieceScoreB(a, champ.W))[0];
@@ -1894,8 +1915,86 @@ function buildAlertEntry(build, champ, cand, r, sb) {
 // never overwrite Diego's real tuning (same escape hatch as VV_CACHE_DIR).
 const EXOTICS_FILE = process.env.VV_EXOTICS_FILE || path.join(__dirname, 'exotics.json');
 // Armor Review rules, confirmed by Diego 2026-11-27 (DIEGO_RULES §9).
-// Rule 2: always keep one complete set of these per class ("keep a set per class").
-const PROTECTED_SETS = ["Atheon's Memory", 'Swordmaster', 'Sage Protector'];
+// Rule 2: always keep one complete set of these per class ("keep a set per class"). Since
+// 2026-12-13 this is only the SEED for the "Keep a full set on every class" checkbox in
+// armor-ratings.json — the checkbox is the source of truth once that file exists.
+const DEFAULT_PROTECTED_SETS = ["Atheon's Memory", 'Swordmaster', 'Sage Protector'];
+
+// ---------- set ratings on the PC (2026-12-13) ----------
+// They lived only in his browser ('vv-ratings'), so the phone, the review page and Apply could
+// each see a different copy. armor-ratings.json = {v, ratings:{set: 4pc|2pc|dontcare|und},
+// protect:{set:true}, createdFrom, browserSettled, at}. Edge cases: docs/NEXT_PHASE.md table A/B/C.
+const ARMOR_RATINGS_FILE = process.env.VV_RATINGS_FILE || path.join(__dirname, 'armor-ratings.json');
+const RATING_VALUES = ['4pc', '2pc', 'dontcare', 'und'];
+// 'ignore' used to be read by the engine as "leave alone" — exactly what Undecided does — so it
+// migrates to 'und' (verdicts unchanged). "Don't care" is a NEW, deliberate choice.
+const cleanRatings = (r) => {
+  const out = {};
+  for (const [k, v] of Object.entries(r || {})) {
+    if (typeof k !== 'string' || !k) continue;
+    const val = v === 'ignore' ? 'und' : v;
+    if (RATING_VALUES.includes(val)) out[k] = val;
+  }
+  return out;
+};
+const cleanProtect = (p) => Object.fromEntries(Object.entries(p || {}).filter(([k, v]) => k && v === true));
+function readRatingsFile(f) {
+  try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); return j && typeof j.ratings === 'object' ? j : null; } catch { return null; }
+}
+function loadArmorRatings() {
+  const j = readRatingsFile(ARMOR_RATINGS_FILE) || readRatingsFile(ARMOR_RATINGS_FILE + '.bak');   // corrupt main → backup
+  if (!j) return null;
+  return { v: 1, ratings: cleanRatings(j.ratings), protect: cleanProtect(j.protect), createdFrom: j.createdFrom || '',
+    browserSettled: !!j.browserSettled, at: j.at || 0 };
+}
+function saveArmorRatings(s) {
+  const out = { v: 1, ratings: cleanRatings(s.ratings), protect: cleanProtect(s.protect), createdFrom: s.createdFrom || '',
+    browserSettled: !!s.browserSettled, at: Date.now() };
+  try { if (fs.existsSync(ARMOR_RATINGS_FILE)) fs.copyFileSync(ARMOR_RATINGS_FILE, ARMOR_RATINGS_FILE + '.bak'); } catch {}
+  const tmp = ARMOR_RATINGS_FILE + '.tmp';            // write-then-rename: a crash never leaves half a file
+  fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
+  fs.renameSync(tmp, ARMOR_RATINGS_FILE);
+  return out;
+}
+// First run: build the PC copy from the one the review page saved from his Chrome. Returns null
+// when there's nothing to build from (then the engine falls back to what the page sends).
+function ensureArmorRatings() {
+  const have = loadArmorRatings();
+  if (have) return have;
+  let src = {};
+  try { src = JSON.parse(fs.readFileSync(path.join(__dirname, 'armor-review.json'), 'utf8')).ratings || {}; } catch {}
+  if (!Object.keys(src).length) return null;
+  return saveArmorRatings({ ratings: src, protect: Object.fromEntries(DEFAULT_PROTECTED_SETS.map((s) => [s, true])),
+    createdFrom: 'armor-review', browserSettled: false });
+}
+// What the engine runs on: the PC copy once it exists, else the ratings the page sent.
+function engineRatings(bodyRatings) {
+  const s = ensureArmorRatings();
+  if (s) return { ratings: s.ratings, protect: s.protect };
+  return { ratings: cleanRatings(bodyRatings), protect: Object.fromEntries(DEFAULT_PROTECTED_SETS.map((x) => [x, true])) };
+}
+
+// ---------- exotic usage (2026-12-13, stand-in exotics) ----------
+// Diego: "is the tool able to track which exotics I use most and base off of that until I make a
+// decision on the other classes?" Bungie keeps no armor history, so the server samples what the
+// ACTIVE character wears every 5 min while Destiny runs and that character is in an activity.
+// exotic-usage.json = {v, since, byClass:{cls:{exoticName:{min, last}}}} — aggregated, bounded.
+const USAGE_FILE = process.env.VV_USAGE_FILE || path.join(__dirname, 'exotic-usage.json');
+const USAGE_STEP_MIN = 5;
+function loadUsage() {
+  const j = loadJson(USAGE_FILE);
+  return { v: 1, since: j.since || 0, byClass: (j.byClass && typeof j.byClass === 'object') ? j.byClass : {} };
+}
+function recordUsage(cls, exoticName, minutes = USAGE_STEP_MIN) {
+  if (!cls || !exoticName) return;
+  const u = loadUsage();
+  if (!u.since) u.since = Date.now();
+  const c = (u.byClass[cls] = u.byClass[cls] || {});
+  const r = (c[exoticName] = c[exoticName] || { min: 0, last: 0 });
+  r.min += minutes; r.last = Date.now();
+  saveJsonSafe(USAGE_FILE, u);
+}
+const STANDIN_MAX = 3, STANDIN_LOADOUTS_PER_EXOTIC = 3, LOADOUT_MINUTES = 60;   // 1 loadout ≈ 1 hour played
 // Rule 3: sets whose bonus only helps some elements -> the builds allowed to judge them.
 const SET_ELEMENTS = { 'Collective Psyche': ['solar', 'strand', 'prism'] };
 const FAVW3 = [3, 2, 1];                                      // primary ×3 + secondary ×2 + tertiary ×1
@@ -1952,14 +2051,21 @@ function synthBuildFor(name, cls, favs, floor, sample) {
 }
 
 const ARMOR_SLOT_IX = { Helmet: 0, Gauntlets: 1, Chest: 2, Leg: 3, 'Class Item': 4 };
-// ratings: {setName: '4pc'|'2pc'|'ignore'|'und'} — Diego's set ratings still live in the
-// browser (localStorage 'vv-ratings'), so the client posts them in with the preview request.
-function armorDeclutter(items, ratings) {
+// ratings: {setName: '4pc'|'2pc'|'dontcare'|'und'} and protect: {setName: true} — from
+// armor-ratings.json via engineRatings() (2026-12-13; they used to come from the browser).
+// protect omitted = the seed list, so an old caller behaves as rule 2 did.
+// Exact-tie order between equal pieces — STICKY on purpose (2026-12-13): the copy already in a DIM
+// loadout, then the one he (or Apply) tagged keep/favorite, then the locked one, then the upgraded
+// one, then id. So once a copy is kept, an identical twin never takes its place on a later run.
+const tieOrder = (a, b) => (b.lo > 0) - (a.lo > 0)
+  || (['keep', 'favorite'].includes(b.tag) ? 1 : 0) - (['keep', 'favorite'].includes(a.tag) ? 1 : 0)
+  || (b.locked ? 1 : 0) - (a.locked ? 1 : 0) || (b.upTot || 0) - (a.upTot || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+function armorDeclutter(items, ratings, protect) {
   // Rule 1 (2026-11-27): every comparison below runs on DROP stats — upgrades don't count.
   // On a TIE between equal drops, prefer the copy already in a DIM loadout, then the upgraded one
   // (upgrades cost materials) — the solver's sorts are stable, so this order is the tie-break.
   items = items.map((it) => (it.ds ? { ...it, s: it.ds, tot: it.dtot, upTot: it.tot } : { ...it, upTot: it.tot }))
-    .sort((a, b) => (b.lo > 0) - (a.lo > 0) || b.upTot - a.upTot);
+    .sort(tieOrder);
   const cfg = loadAuto();
   const floorDefault = Math.max(0, Math.min(400, Math.round(+cfg.thr.statFloor || AUTO_DEFAULTS.thr.statFloor)));
   const floorUnstarred = Math.max(0, Math.min(400, Math.round(+cfg.thr.statFloorUnstarred || AUTO_DEFAULTS.thr.statFloorUnstarred)));
@@ -1968,6 +2074,10 @@ function armorDeclutter(items, ratings) {
   const ratedSets = Object.entries(ratings || {})
     .filter(([, r]) => r === '4pc' || r === '2pc')
     .map(([name, r]) => ({ name, want: r === '4pc' ? 4 : 2 }));
+  // "Don't care" (2026-12-13): the bonus doesn't matter — never a set a build aims for, but its
+  // pieces ARE judged, so one no build picks for its stats becomes junk (usual safety nets apply).
+  const dontCare = new Set(Object.entries(ratings || {}).filter(([, r]) => r === 'dontcare').map(([n]) => n));
+  const protectedSets = Object.keys(protect || Object.fromEntries(DEFAULT_PROTECTED_SETS.map((s) => [s, true])));
 
   const verdicts = {};   // instanceId -> {v, why}
   // extra = {vs, mine, theirs} when a piece lost a head-to-head — read by the Armor Review page
@@ -2056,6 +2166,63 @@ function armorDeclutter(items, ratings) {
   const anyStarred = Object.values(exotics).some((v) => v.fav && v.favs.length);
   const isStarred = (name) => !anyStarred || !!exotics[name]?.fav;
 
+  // ---- stand-in exotics (2026-12-13) ----
+  // Diego: "track which exotics I use most and base off of that until I make a decision on the
+  // other classes". A class is UNDECIDED while it has no ★ exotic (and he has starred something
+  // somewhere — with no stars at all the old "every tuned exotic drives keeps" rule still runs).
+  // For an undecided class: its most-used exotics (DIM loadouts + equip log) become stand-ins that
+  // solve like a ★ — but the class is never junked by the engine (step 6), so a wrong guess can
+  // only ever keep too much. Starring any exotic of the class ends this for that class.
+  const starredClasses = new Set();
+  for (const [, copies] of byExotic) {
+    const ex = exotics[copies[0].n];
+    if (ex?.fav && ex.favs?.length) starredClasses.add(copies[0].cls);
+  }
+  const undecided = (cls) => anyStarred && !starredClasses.has(cls);
+  const usage = loadUsage().byClass;
+  const standIns = new Map();   // "cls|name" -> {targets, loadouts, minutes, score, fromLoadouts}
+  const standInReport = {};     // cls -> {picked:[...], usedNoStats:[...]}
+  for (const cls of ['Warlock', 'Hunter', 'Titan']) {
+    if (!undecided(cls)) continue;
+    const cands = [];
+    const noStats = [];
+    for (const [key, copies] of byExotic) {
+      if (copies[0].cls !== cls) continue;
+      const name = copies[0].n;
+      const los = DIM_LO_TARGETS.filter((t) => t.cls === cls && t.exotic.n === name);
+      const minutes = usage[cls]?.[name]?.min || 0;
+      const score = los.length * LOADOUT_MINUTES + minutes;
+      if (!score) continue;
+      // stats to aim for: the Loadout Optimizer settings he saved (most constrained first, then
+      // name for a stable order); else his own tuning of the exotic; else nothing to aim for.
+      const withStats = los.filter((t) => t.statSet)
+        .sort((a, b) => Object.values(b.min).reduce((s, v) => s + v, 0) - Object.values(a.min).reduce((s, v) => s + v, 0) || a.name.localeCompare(b.name))
+        .slice(0, STANDIN_LOADOUTS_PER_EXOTIC);
+      const favs = exotics[name]?.favs || [];
+      let targets = withStats.map((t) => {
+        const min = {}, max = {};
+        for (const k of STATKEYS) { min[k] = t.min[k] || 0; max[k] = t.max[k] ?? 200; }
+        return { id: `standin:${t.dimId}`, name: `${name} — "${t.name}"`, cls, standin: true, elem: t.elem || '',
+          exotic: { hash: t.exotic.hash, n: name, slot: t.exotic.slot }, prio: t.prio, min, max, setBonus: [], watch: true };
+      });
+      if (!targets.length && favs.length) {
+        const best = copies.slice().sort((a, b) => favScoreOf(b, favs) - favScoreOf(a, favs) || b.t - a.t || b.tot - a.tot)[0];
+        targets = [{ ...synthBuildFor(name, cls, favs, floorDefault, best), standin: true }];
+      }
+      if (!targets.length) { noStats.push({ name, loadouts: los.length, minutes }); continue; }
+      cands.push({ key, name, targets, loadouts: los.length, minutes, score });
+    }
+    cands.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    const picked = cands.slice(0, STANDIN_MAX);
+    for (const c of picked) standIns.set(c.key, c);
+    standInReport[cls] = {
+      picked: picked.map((c) => ({ name: c.name, loadouts: c.loadouts, minutes: c.minutes, targets: c.targets.map((t) => t.name) })),
+      usedNoStats: noStats.sort((a, b) => (b.loadouts * LOADOUT_MINUTES + b.minutes) - (a.loadouts * LOADOUT_MINUTES + a.minutes)).slice(0, 5),
+    };
+  }
+  const standInWhy = (c) => [c.loadouts ? `in ${c.loadouts} DIM loadout${c.loadouts > 1 ? 's' : ''}` : '',
+    c.minutes ? `worn ~${c.minutes >= 90 ? Math.round(c.minutes / 60) + ' h' : c.minutes + ' min'}` : ''].filter(Boolean).join(', ');
+
   // Diego 2026-08-27, describing the model in full: a non-★ exotic is NOT ignored. It still builds,
   // but to a lower floor, and it builds out of what the ★ exotics already kept — *"it'll try to
   // maximize using the armor pieces that are already kept based on the starred ones, and if there's
@@ -2075,19 +2242,25 @@ function armorDeclutter(items, ratings) {
     const copies = byExotic.get(key);
     const [cls, name] = [copies[0].cls, copies[0].n];
     const ex = exotics[name] || { favs: [], floor: null, fav: false };
-    const favs = ex.favs || [];
+    const standin = standIns.get(key) || null;
+    const ownFavs = ex.favs || [];
+    // an untuned stand-in ranks its copies on its loadout's top-3 stats (its own tuning wins if set)
+    const favs = ownFavs.length ? ownFavs : (standin ? standin.targets[0].prio.slice(0, 3) : []);
+    const guessOnly = !!standin && !ownFavs.length;   // copy ranking is a guess → never junk a copy
     if (!favs.length) {                                    // untuned — the engine has no target
       for (const c of copies) say(c.id, 'oos', 'Exotic has no favorite stats set — tune it in the exotics panel.');
       report.push({ name, cls, slot: copies[0].slot, copies: copies.length, favs: [], fav: !!ex.fav, untuned: true, variants: [] });
       continue;
     }
-    const starred = isStarred(name);
+    const starred = isStarred(name) || !!standin;
     const floor = ex.floor != null ? ex.floor : (starred ? floorDefault : floorUnstarred);
     const ranked = copies.slice().sort((a, b) => favScoreOf(b, favs) - favScoreOf(a, favs) || b.t - a.t || b.tot - a.tot || b.upTot - a.upTot);
     const working = ranked[0];
     const favMath = favs.map((k, ix) => `${STATN_B[k]} ${working.s[k] || 0}×${FAVW3[ix]}`).join(' + ');
-    say(working.id, 'keep', `${copies.length > 1 ? `Best of ${copies.length} copies` : 'Only copy'} — ${favMath} = ${favScoreOf(working, favs)}.`);
+    const siWhy = standin ? ` Stand-in for ${cls} (no ★ ${cls} exotic yet): you use it most — ${standInWhy(standin)}.` : '';
+    say(working.id, 'keep', `${copies.length > 1 ? `Best of ${copies.length} copies` : 'Only copy'} — ${favMath} = ${favScoreOf(working, favs)}.${siWhy}`);
     for (const c of ranked.slice(1)) {
+      if (guessOnly) { say(c.id, 'oos', `Extra copy of a stand-in exotic — its stats came from your DIM loadout, not your tuning, so the engine leaves copies alone. Tune ${name} to judge them.`); continue; }
       say(c.id, 'junk', `Outclassed copy — ${favScoreOf(c, favs)} vs ${favScoreOf(working, favs)} on the keeper.`,
         { vs: working.id, mine: favScoreOf(c, favs), theirs: favScoreOf(working, favs) });
     }
@@ -2095,8 +2268,10 @@ function armorDeclutter(items, ratings) {
 
     // ---- step 2: stat target ----
     const myBuilds = watched.filter((b) => b.cls === cls && (b.exotic.n === name || b.exotic.hash === working.hash));
+    // his watched builds win; else a stand-in aims at the DIM loadouts he made with it
     const targets = myBuilds.length
       ? myBuilds.map((b) => ({ build: b, watched: true }))
+      : standin ? standin.targets.map((b) => ({ build: b, watched: false }))
       : [{ build: synthBuildFor(name, cls, favs, floor, working), watched: false }];
     if (myBuilds.length) usingWatched++;
 
@@ -2139,7 +2314,7 @@ function armorDeclutter(items, ratings) {
           // gap = championSet had to reach OUTSIDE the target set to fill this slot (it owns no
           // piece there). Tracked so the keep reason doesn't claim a Wildwood helmet is the
           // "best CODA helmet" — it's the stand-in for CODA's missing one.
-          keeps.get(p.id).push({ exotic: name, set: sb ? sb.name : '', slot, gap: !!(sb && !p.x && p.sb !== sb.name) });
+          keeps.get(p.id).push({ exotic: standin ? `${name} (stand-in)` : name, standin: !!standin, set: sb ? sb.name : '', slot, gap: !!(sb && !p.x && p.sb !== sb.name) });
           if (!p.x && p.sb) {
             const wk = `${cls}|${slot}|${p.sb}`;
             if (!winners.has(wk)) winners.set(wk, []);
@@ -2156,7 +2331,7 @@ function armorDeclutter(items, ratings) {
       }
     }
     report.push({
-      name, cls, slot: working.slot, copies: copies.length, favs, floor, fav: !!ex.fav,
+      name, cls, slot: working.slot, copies: copies.length, favs, floor, fav: !!ex.fav, standin: !!standin,
       floorSource: ex.floor != null ? 'exotic' : 'global',
       starred, floorKind: starred ? 'starred' : 'unstarred',
       reusedOnly: variants.length > 0 && variants.every((v) => v.reused),
@@ -2172,20 +2347,24 @@ function armorDeclutter(items, ratings) {
   // ---- rule 2 (2026-11-27): protected full sets, one per class ----
   // Diego: "Vault of Glass armor set is one of the most powerful in game, always keep at least a
   // complete set and track better drops" / "keep a complete set of it" / "keep a set per class".
-  // Per class, per slot: if no build already keeps a piece of the set there, keep the best one
-  // (drop-stat total, then tier). A better drop takes the spot on the next run; the old piece then
-  // falls back to the normal rules. Runs before the out-of-scope check, so Hunter/Titan count too.
-  for (const setName of PROTECTED_SETS) {
-    const bySlot = new Map();   // cls|slot -> pieces
+  // 2026-12-13: the set list is the "Keep a full set on every class" checkbox, and it keeps the
+  // best piece per class, per slot, PER ARCHETYPE (batch 2: every copy has the same 75 drop stats,
+  // so one-per-slot kept an arbitrary archetype and junked the Bulwark/Brawler/Reaver ones he
+  // wanted). If a build already keeps a piece of that set+slot+archetype, nothing extra is kept.
+  // Best = tier, drop total, in a DIM loadout, upgraded, then id (stable: never flip-flops).
+  // His own DIM junk tags and Armor 2.0 were settled before this (verdicts[] set) and still win.
+  // Runs before the out-of-scope check, so every class counts, whatever the set's rating.
+  for (const setName of protectedSets) {
+    const bySlot = new Map();   // cls|slot|archetype -> pieces
     for (const it of live) {
       if (it.x || it.sb !== setName || verdicts[it.id]) continue;
-      const k = `${it.cls}|${it.slot}`;
+      const k = `${it.cls}|${it.slot}|${it.a || '—'}`;
       if (!bySlot.has(k)) bySlot.set(k, []);
       bySlot.get(k).push(it);
     }
     for (const [, pieces] of bySlot) {
       if (pieces.some((p) => keeps.has(p.id))) continue;     // a build already keeps one here
-      const best = pieces.slice().sort((a, b) => b.tot - a.tot || b.t - a.t || (b.lo > 0) - (a.lo > 0) || b.upTot - a.upTot)[0];
+      const best = pieces.slice().sort((a, b) => b.t - a.t || b.tot - a.tot || tieOrder(a, b))[0];
       if (!keeps.has(best.id)) keeps.set(best.id, []);
       keeps.get(best.id).push({ exotic: '', set: setName, slot: best.slot, prot: true });
     }
@@ -2199,7 +2378,7 @@ function armorDeclutter(items, ratings) {
   // for a class there is no decision to make, so that class is left out of scope entirely.
   // (with favorites in play this is "classes that have a ★ favorite exotic")
   const solvedClasses = new Set(report.filter((r) => !r.untuned && r.variants.length).map((r) => r.cls));
-  const inScope = new Set([...ratedSets.map((s) => s.name), ...watched.flatMap((b) => setBonusList(b).map((s) => s.name))]);
+  const inScope = new Set([...ratedSets.map((s) => s.name), ...dontCare, ...watched.flatMap((b) => setBonusList(b).map((s) => s.name))]);
   const lastOfSlot = {};   // cls|slot -> count, for the never-junk-your-last-copy net
   for (const it of live) if (!it.x) lastOfSlot[`${it.cls}|${it.slot}`] = (lastOfSlot[`${it.cls}|${it.slot}`] || 0) + 1;
 
@@ -2211,7 +2390,7 @@ function armorDeclutter(items, ratings) {
       // group by set so the reason reads "best Techsec Helmet for A, B, C" instead of
       // repeating "· Techsec (Helmet)" once per exotic
       if (forList.every((f) => f.prot)) {
-        say(it.id, 'keep', `Protected set — your best ${it.sb} ${it.slot} (${it.tot} drop stats). You keep one full ${it.sb} set per class.`);
+        say(it.id, 'keep', `Protected set — your best ${it.a} ${it.sb} ${it.slot} (T${it.t}, ${it.tot} drop stats). You keep a full ${it.sb} set on every class, one piece per archetype.`);
         continue;
       }
       const bySet = new Map();
@@ -2232,6 +2411,11 @@ function armorDeclutter(items, ratings) {
       else if (gapSets.length > 1) parts.push(`stands in for the missing ${it.slot} of ${gapSets.length} sets on ${whoOf(gapWho)}`);
       if (forList.some((f) => f.prot)) parts.push(`part of your protected ${it.sb} set`);
       say(it.id, 'keep', `Needed by ${forList.length} build target${forList.length > 1 ? 's' : ''} — ${parts.join(' · ')}.`);
+      continue;
+    }
+    // Undecided class (no ★ exotic): stand-ins and protected sets may KEEP, nothing is junked.
+    if (undecided(it.cls)) {
+      say(it.id, 'oos', `${it.cls} has no ★ exotic yet — until you star one, the engine only keeps ${it.cls} armor (for the exotics you use most and your protected sets) and never junks it.`);
       continue;
     }
     if (!solvedClasses.has(it.cls)) {
@@ -2259,7 +2443,9 @@ function armorDeclutter(items, ratings) {
       why = why[0].toUpperCase() + why.slice(1);
       extra = { vs: c.w.piece.id, mine: c.mine, theirs: c.theirs };
     } else {
-      why = anyStarred
+      why = dontCare.has(it.sb)
+        ? `You don't care about the ${it.sb} bonus, and no build uses this ${it.slot} for its stats.`
+        : anyStarred
         ? `Unneeded duplicate — no exotic's build wants a ${it.sb} ${it.slot}, starred or not.`
         : `No build target picked a ${it.sb} ${it.slot} — nothing in your watched builds or rated sets needs this piece.`;
     }
@@ -2303,6 +2489,14 @@ function armorDeclutter(items, ratings) {
     const c = (perClass[it.cls] = perClass[it.cls] || { keep: 0, junk: 0, review: 0, oos: 0, total: 0 });
     c[v]++; c.total++;
   }
+  // per set, per class verdict counts — shown on each set row in Armor Vault (2026-12-13)
+  const setCounts = {};
+  for (const it of items) {
+    if (!it.sb || it.x) continue;
+    const v = verdicts[it.id]?.v || 'oos';
+    const c = ((setCounts[it.sb] = setCounts[it.sb] || {})[it.cls] = setCounts[it.sb][it.cls] || { keep: 0, junk: 0, review: 0, oos: 0 });
+    c[v]++;
+  }
   report.sort((a, b) => (a.fav ? 0 : 1) - (b.fav ? 0 : 1) || a.cls.localeCompare(b.cls)
     || (ARMOR_SLOT_IX[a.slot] ?? 9) - (ARMOR_SLOT_IX[b.slot] ?? 9) || a.name.localeCompare(b.name));
   return {
@@ -2312,7 +2506,8 @@ function armorDeclutter(items, ratings) {
     unstarredCount: report.filter((r) => !r.untuned && r.starred === false).length,
     unstarredReusedOnly: report.filter((r) => r.reusedOnly && r.starred === false).length,
     exoticCount: report.length, tunedCount: report.filter((r) => !r.untuned).length, usingWatched,
-    ratedSets: ratedSets.map((s) => s.name), verdicts, exotics: report, perClass,
+    ratedSets: ratedSets.map((s) => s.name), dontCareSets: [...dontCare], protectedSets, verdicts, exotics: report, perClass,
+    undecidedClasses: ['Warlock', 'Hunter', 'Titan'].filter(undecided), standIns: standInReport, setCounts,
   };
 }
 
@@ -2406,7 +2601,9 @@ const APPLY_TAG = { keep: 'keep', junk: 'junk' };
 
 async function applyArmorDeclutter(e, items, ratings, opts = {}) {
   const dryRun = opts.dryRun !== false;                    // PREVIEW BY DEFAULT — live must be explicit
-  const res = armorDeclutter(items, ratings);
+  // the PC copy of the ratings (what the preview showed), never a possibly-stale browser copy
+  const R = engineRatings(ratings);
+  const res = armorDeclutter(items, R.ratings, R.protect);
   const byId = new Map(items.map((i) => [i.id, i]));
   const run = { at: Date.now(), dryRun, actions: [], skipped: [], counts: { lock: 0, unlock: 0, tag: 0, skip: 0, error: 0 } };
 
@@ -2879,6 +3076,53 @@ async function main() {
       // Apply the verdicts to the live account: keep → DIM 'keep' + LOCKED in-game,
       // junk → DIM 'junk' + UNLOCKED so it can be dismantled (Diego 2026-08-15). Live writes
       // only when the caller sends dryRun:false — the UI sends that only from a confirm dialog.
+      // Set ratings + "keep a full set on every class" on the PC (2026-12-13). Writes ONLY
+      // armor-ratings.json. MUST stay above /api/armor (a startsWith prefix of this).
+      //   GET                                  -> {exists, ratings, protect, createdFrom, browserSettled}
+      //   POST {set, rating}                   -> one set's rating (a patch: two tabs can't clobber)
+      //   POST {set, protect: true|false}      -> one set's checkbox
+      //   POST {replace: {ratings, protect?}}  -> Import button / "use this browser's ratings"
+      //   POST {settle: true}                  -> "keep the PC's ratings" (banner answered)
+      //   POST {migrate: ratings}              -> first copy, ONLY if no file exists and non-empty
+      if (req.url.startsWith('/api/armor/ratings')) {
+        if (req.method !== 'POST') {
+          const s = ensureArmorRatings();
+          return json(s ? { exists: true, ...s, values: RATING_VALUES } : { exists: false, ratings: {}, protect: {}, values: RATING_VALUES });
+        }
+        const b = JSON.parse(await readBody(req) || '{}');
+        let s = ensureArmorRatings();
+        if (b.migrate) {
+          if (s) return json({ ok: true, migrated: false, ...s });
+          if (!Object.keys(cleanRatings(b.migrate)).length) return json({ ok: false, error: 'nothing to migrate' });
+          s = saveArmorRatings({ ratings: b.migrate, protect: Object.fromEntries(DEFAULT_PROTECTED_SETS.map((x) => [x, true])), createdFrom: 'browser', browserSettled: true });
+          return json({ ok: true, migrated: true, exists: true, ...s });
+        }
+        if (!s) s = { ratings: {}, protect: Object.fromEntries(DEFAULT_PROTECTED_SETS.map((x) => [x, true])), createdFrom: 'page', browserSettled: true };
+        if (b.replace && typeof b.replace === 'object') {
+          const r = cleanRatings(b.replace.ratings);
+          if (!Object.keys(r).length) return json({ ok: false, error: 'refusing to replace your ratings with an empty list' });
+          s = saveArmorRatings({ ...s, ratings: r, protect: b.replace.protect ? b.replace.protect : s.protect, browserSettled: true });
+          return json({ ok: true, exists: true, ...s });
+        }
+        if (b.settle) {
+          if (!loadArmorRatings()) return json({ ok: false, error: 'no ratings on the PC yet' });   // never write an empty file
+          s = saveArmorRatings({ ...s, browserSettled: true }); return json({ ok: true, exists: true, ...s });
+        }
+        if (typeof b.set === 'string' && b.set) {
+          if ('rating' in b) {
+            if (!RATING_VALUES.includes(b.rating)) return json({ ok: false, error: 'unknown rating' });
+            s.ratings = { ...s.ratings, [b.set]: b.rating };
+          }
+          if ('protect' in b) {
+            const p = { ...s.protect };
+            if (b.protect === true) p[b.set] = true; else delete p[b.set];
+            s.protect = p;
+          }
+          s = saveArmorRatings(s);
+          return json({ ok: true, exists: true, ...s });
+        }
+        return json({ ok: false, error: 'nothing to do' });
+      }
       // Armor Review (teach-by-example). Writes ONLY armor-review.json — never Bungie, never DIM.
       // MUST stay above /api/armor, which is a startsWith prefix of these.
       if (req.url.startsWith('/api/armor/review/answers')) {
@@ -2914,12 +3158,15 @@ async function main() {
         if (!cache || b.fresh || Date.now() - aFetchedAt > SNAPSHOT_TTL) { cache = await fetchArmor(e); aFetchedAt = Date.now(); }
         const store = loadArmorReview();
         let dirty = false;
-        // his set ratings live in his browser; keep the latest copy so the review can also run
-        // from a phone, and so Claude can re-run the engine with his real ratings
-        if (b.ratings && Object.keys(b.ratings).length) { store.ratings = b.ratings; dirty = true; }
+        // Until armor-ratings.json exists the browser's copy is the only one (and it seeds that
+        // file). After that, store.ratings mirrors the PC copy — what the engine actually ran on,
+        // so Claude can re-run exactly what he saw. A stale browser can't change anything.
+        if (!loadArmorRatings() && b.ratings && Object.keys(b.ratings).length) { store.ratings = b.ratings; dirty = true; }
+        const R = engineRatings(store.ratings);
+        if (loadArmorRatings() && JSON.stringify(store.ratings) !== JSON.stringify(R.ratings)) { store.ratings = R.ratings; dirty = true; }
         if (!store.seenIds) { store.seenIds = cache.items.map((i) => i.id); store.startedAt = Date.now(); dirty = true; }
         if (dirty) saveArmorReview(store);
-        return json(buildReviewQueue(cache.items, armorDeclutter(cache.items, store.ratings), store));
+        return json(buildReviewQueue(cache.items, armorDeclutter(cache.items, R.ratings, R.protect), store));
       }
       if (req.url.startsWith('/api/armor/declutter/apply') && req.method === 'POST') {
         const body = JSON.parse(await readBody(req) || '{}');
@@ -2940,7 +3187,8 @@ async function main() {
       if (req.url.startsWith('/api/armor/declutter')) {
         const body = req.method === 'POST' ? JSON.parse(await readBody(req) || '{}') : {};
         if (!cache || body.fresh || Date.now() - aFetchedAt > SNAPSHOT_TTL) { cache = await fetchArmor(e); aFetchedAt = Date.now(); }
-        return json(armorDeclutter(cache.items, body.ratings || {}));
+        const R = engineRatings(body.ratings);
+        return json(armorDeclutter(cache.items, R.ratings, R.protect));
       }
       if (req.url.startsWith('/api/armor')) {
         const fresh = req.url.includes('fresh=1');
@@ -3590,6 +3838,24 @@ async function main() {
     finally { buildsBusy = false; }
   }
   setInterval(() => { checkBuilds().catch(() => {}); }, 60000);
+
+  // ---------- exotic usage sampler (2026-12-13, stand-in exotics) ----------
+  // Every 5 min, ONLY while Destiny is running: which exotic armor does the character he's
+  // playing wear right now? Not counted: no activity (character select), orbit (gear gets
+  // swapped there), Bungie errors, PC asleep (the timer doesn't fire). One sample = 5 minutes.
+  let usageBusy = false;
+  setInterval(async () => {
+    if (!e || !gameUp || usageBusy) return;
+    usageBusy = true;
+    try {
+      const act = await fetchActivity(e);
+      if (!act || !act.activeCid || !act.hash || act.hash === ORBIT_ACTIVITY_HASH || act.name === 'Orbit') return;
+      const snap = await freshWeapons(240000);
+      const worn = (snap.armor || []).find((a) => a.loc === 'equipped' && a.ownCid === act.activeCid && a.tt === 6);
+      if (worn && worn.own) recordUsage(worn.own, worn.n);
+    } catch (err) { /* Bungie down / maintenance — skip this sample */ }
+    finally { usageBusy = false; }
+  }, USAGE_STEP_MIN * 60000);
 
   // Automatic DIM health (Diego 2026-08-29: "fully automate this troubleshooting"). One check
   // shortly after boot so a broken sync is found and repaired before he ever opens a page, then

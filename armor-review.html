@@ -268,7 +268,7 @@ async function load(){
     if(!Array.isArray(d.queue)) throw new Error('this needs the new server code');
     Q=d.queue; idx=0; done=[]; prog=d.progress||prog;
     const m=document.getElementById('msg');
-    m.innerHTML=!d.ratedSets?`<div class="rv-warn">No set ratings reached the engine, so almost everything will read "out of scope". Open <a href="/">Armor Vault</a> once in this same browser (that's where your set ratings live), then come back.</div>`:'';
+    m.innerHTML=!d.ratedSets?`<div class="rv-warn">No set ratings are saved yet, so almost everything will read "out of scope". Open <a href="/">Armor Vault</a> and rate your sets (they're saved on the PC), then come back.</div>`:'';
     render(); loadHist();
   }catch(e){ showErr('Could not load the review: '+e.message); document.getElementById('stage').innerHTML=''; }
 }
