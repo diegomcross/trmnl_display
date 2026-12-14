@@ -4,43 +4,21 @@
 > "What works now" and delete it here. Older dated entries live in
 > `docs/NEXT_PHASE_HISTORY.md` — history, not instructions.
 
-## Where we are (2026-12-13, built — set controls + stand-in exotics live; see HANDOFF)
+## Where we are (2026-12-13, late — weapon sources BUILT; see HANDOFF "Weapon sources")
 
-Everything in the table below is BUILT, tested in headless Edge (banner, one-set saves, checkbox,
-counts, 1440 + 390 px, 0 console errors) and covered by `tests/guardrails.js` (301 / 0).
+Weapon Watch / Perk Finder now take each weapon's loot, source and perks from Bungie's own data
+(`weapon-sources.js`, DIEGO_RULES §10). Tested: 333 / 0 guardrails (25 new source checks incl. live GotD),
+headless Edge on /weapons (GotD + typo search, Iron Banner, Trials typo, strand, Ghost Primus note, 1440 + 390 px,
+0 console errors, 0 writes) and /perks Farmable.
 Open:
-1. **Weapon Watch can't find a dungeon's loot** (Diego 2026-12-13, verbatim: *"I opened the WEAPON WATCH
-   and typed GHOSTS OF THE DEEP and it only shows one weapon NO SURVIVORS, and another weapon RAPACIOUS
-   APPETITE that doesn't drop from that dungeon. So you also need to fix this, the tool should also be able
-   to understand typos on the name of the dungeon, find the correct weapon loot for that activity and current
-   and correct perks that roll in that drop. Can confidently do that?"*). Found: search matches the
-   collectible `sourceString` only; the reissued GotD weapons are labelled "Rite of the Nine" in Bungie's
-   data, while older retired hashes keep the "Ghosts of the Deep" label. Death Before Disgrace isn't in
-   `/api/weapon-pools` at all. Needs: typo-tolerant search, activity → loot from Bungie's own activity
-   data (not only the source label), newest hash wins for perks, and "not sure" shown instead of guessing.
-   Diego, 2026-12-13, verbatim: *"i think you're utterly wrong about this, you should check for proper ways to
-   identify the current and correct source of the weapon and armor. I know that bungie has this correctly."*
-   and *"it's showing weapons that are no longer possible to be acquired, like GHOSTS PRIMUS from the leviathan
-   raid - ... you don't check fringe situations"*. He was right. **Verified in Bungie's manifest (245114.26.10.13):**
-   - Every item carries a release trait `releases.vNNN.*` (traitIds; full item def only, not the Lite table).
-     Ghosts of the Deep: current drops = `v970.core` (No Survivors 3625452995, New Pacific Epitaph 2988180391,
-     Cold Comfort 2287287549, Greasy Luck 4274165888), Rite of the Nine reissues = `v820`, originals = `v710`.
-     Rapacious Appetite exists only as `v710`. Ghost Primus = `v300.annual`.
-   - The collectible of the CURRENT version names the right source (`sourceHash` 3288974535 = GotD); older
-     versions carry other labels or no collectible.
-   - `DestinyActivityDefinition.rewards` lists the real weapon drops for 255 activities (Portal/strikes/
-     battlegrounds etc. — the in-game reward preview). Dungeons/raids list only "Powerful Gear", BUT the
-     Collections badge `Dungeon: …` / `Raid: …` (under Badges 498211331) lists their current loot
-     (GotD badge: exactly the 4 v970 weapons; no Rapacious Appetite; the exotic is not in badges).
-   - `displaySource` "Random Perks: …" marks random-roll weapons; Ghost Primus has none (fixed roll,
-     Collections-only) → can never drop with perks to watch.
-   - Death Before Disgrace does not exist in Bungie's data (my mistake).
-   **Our bug:** `buildWeaponPools()` merges every version by name, takes the first `src` it meets and UNIONS
-   all versions' perk pools — so retired versions' labels and perks leak in, and fixed-roll / retired weapons
-   show as farmable.
-2. His Chrome still has to answer the one-time "browser vs PC ratings" box, if they differ (test restored).
-3. Hunter / Titan ★: stand-ins cover them until he stars exotics there.
-4. DIM junk tag vs protected set: BLOCKED: awaiting Diego (DIEGO_RULES §9.2).
+1. **Offer to Diego (not built):** armor set rows could show Bungie's playlist names next to the short curated label
+   for ~10 sets (Bushido / Techsec / Eutechnology / Luminopotent / Ferropotent / Smoke Jumper → specific Portal
+   playlists; Disaster Corps / Last Discipline / Wild Anthem → Crucible playlists; Triumphal Anthem). Ask first —
+   the short labels were his choice (`CURATED_SRC`).
+2. 7 of his watches track perks only older copies roll (shown in the card). His call whether to untrack.
+3. His Chrome still has to answer the one-time "browser vs PC ratings" box, if they differ.
+4. Hunter / Titan ★: stand-ins cover them until he stars exotics there.
+5. DIM junk tag vs protected set: BLOCKED: awaiting Diego (DIEGO_RULES §9.2).
 
 ## Design (2026-12-13) — batch 2 read; set controls + stand-in exotics
 

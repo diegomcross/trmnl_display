@@ -515,3 +515,20 @@ Put to him as one sentence each; his reply, verbatim: *"yes to 1, 3 and 4"*, the
   **Standing rule: list the edge cases, decide each one, show him, test each one** (docs/NEXT_PHASE.md table).
 - Still open: his own DIM junk tag vs a protected set (today his tag wins, §4). He disagreed on a junk-tagged
   Luminopotent Cuirass; ask before changing.
+
+
+## 10. Weapon sources — where a weapon drops NOW (2026-12-13), BUILT
+- *"I opened the WEAPON WATCH and typed GHOSTS OF THE DEEP and it only shows one weapon NO SURVIVORS, and another
+  weapon RAPACIOUS APPETITE that doesn't drop from that dungeon. So you also need to fix this, the tool should also
+  be able to understand typos on the name of the dungeon, find the correct weapon loot for that activity and current
+  and correct perks that roll in that drop."*
+- *"you should check for proper ways to identify the current and correct source of the weapon and armor. I know that
+  bungie has this correctly."* → **Bungie's own manifest is the authority** (release traits, Collections badges,
+  activity reward lists, the fireteam-finder activity list). Never guess a source from a label alone.
+- *"it's showing weapons that are no longer possible to be acquired, like GHOSTS PRIMUS from the leviathan raid"* →
+  **fixed-roll and retired weapons are never offered as something to farm** (still shown, labelled, if he already
+  watches or owns them).
+- He said **"yes"** (2026-12-13) to: Perk Finder "Farmable" and farm watches show **only the perks the copy that
+  drops now can roll**, not the union of every copy ever made.
+- Where Bungie's data is ambiguous, show both and say so (raid weapons whose badge lists an older copy while a newer
+  copy exists: perks of both). Current-era (v900+) weapons are never called retired from an incomplete list.

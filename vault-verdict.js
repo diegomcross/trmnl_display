@@ -18,6 +18,7 @@ import path from 'node:path';
 import { exec } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { diagnose, fixText, FIX } from './dim-diagnose.js';
+import { relNum, isRandomRoll, buildLootIndex, classifyGroups } from './weapon-sources.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(__dirname, '.env');
@@ -128,7 +129,9 @@ async function loadManifest(e) {
   const meta = await bungie(`${BASE}/Destiny2/Manifest/`, e);
   const version = meta.version;
   fs.mkdirSync(CACHE_DIR, { recursive: true });
-  const cacheFile = path.join(CACHE_DIR, `slim6-${version}.json`);
+  // slim7 (2026-12-13): + weapon release number (rel) / random-roll flag (rr) and the loot
+  // index (Collections badges + activity reward lists) — see weapon-sources.js.
+  const cacheFile = path.join(CACHE_DIR, `slim7-${version}.json`);
   if (MANIFEST?.version === version) return MANIFEST;
   if (fs.existsSync(cacheFile)) {
     MANIFEST = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
@@ -160,10 +163,12 @@ async function loadManifest(e) {
   console.log(`Downloading manifest ${version} (one-time, the item table is a few hundred MB)...`);
   const paths = meta.jsonWorldComponentContentPaths.en;
   const grab = (name) => paths[name] ? fetch(`https://www.bungie.net${paths[name]}`).then((r) => r.json()) : {};
-  const [items, setsRaw, perksRaw, colRaw, plugSetsRaw, statsRaw] = await Promise.all([
+  const [items, setsRaw, perksRaw, colRaw, plugSetsRaw, statsRaw, nodesRaw, actsRaw, actTypesRaw, ffRaw] = await Promise.all([
     grab('DestinyInventoryItemDefinition'), grab('DestinyEquipableItemSetDefinition'),
     grab('DestinySandboxPerkDefinition'), grab('DestinyCollectibleDefinition'),
     grab('DestinyPlugSetDefinition'), grab('DestinyStatDefinition'),
+    grab('DestinyPresentationNodeDefinition'), grab('DestinyActivityDefinition'),
+    grab('DestinyActivityTypeDefinition'), grab('DestinyFireteamFinderActivityGraphDefinition'),
   ]);
 
   const setOfItem = {};
@@ -203,6 +208,8 @@ async function loadManifest(e) {
     if (isWeapon) {
       slim.ty = d.itemTypeDisplayName || '';
       slim.ammo = d.equippingBlock?.ammoType || 0;
+      slim.rel = relNum(d.traitIds);                  // release, e.g. 970 = releases.v970.core (newest copy drops)
+      if (isRandomRoll(d)) slim.rr = 1;               // trait columns roll random perks (Ghost Primus: no)
       slim.dmg = d.defaultDamageType || 0;
       slim.shot = d.screenshot || undefined;          // full weapon art for the drops dashboard
       const cat = d.sockets?.socketCategories?.find((c) => c.socketCategoryHash === WEAPON_PERKS_CAT);
@@ -250,7 +257,12 @@ async function loadManifest(e) {
     if (STAT[h] && d.displayProperties?.icon) statIcons[STAT[h]] = d.displayProperties.icon;
   }
 
-  MANIFEST = { version, items: slimItems, sets: slimSets, plugSets: slimPlugSets, statNames, statIcons };
+  let loot = null;
+  try {
+    loot = buildLootIndex({ items, collectibles: colRaw, nodes: nodesRaw, activities: actsRaw, activityTypes: actTypesRaw, ffGraph: ffRaw });
+    console.log(`Loot index: ${Object.keys(loot.acts).length} activities, ${loot.playable.length} playable raids/dungeons.`);
+  } catch (err) { console.warn('Loot index failed (weapon sources fall back to Bungie text):', err.message); }
+  MANIFEST = { version, items: slimItems, sets: slimSets, plugSets: slimPlugSets, statNames, statIcons, loot };
   fs.writeFileSync(cacheFile, JSON.stringify(MANIFEST));
   for (const f of fs.readdirSync(CACHE_DIR)) if (f !== path.basename(cacheFile)) fs.unlinkSync(path.join(CACHE_DIR, f));
   console.log(`Manifest slimmed + cached (${Object.keys(slimItems).length} defs, ${Object.keys(slimPlugSets).length} trait plug sets).`);
@@ -1597,13 +1609,18 @@ async function perkPopMap(e) {
 const byPop = (pop) => (a, b) => (pop[typeof b === 'string' ? b : b.n] || 0) - (pop[typeof a === 'string' ? a : a.n] || 0)
   || (typeof a === 'string' ? a : a.n).localeCompare(typeof b === 'string' ? b : b.n);
 
-// Every weapon in the game with its full trait-perk POOL (what it CAN roll), for the
-// Perk Finder "Farmable" mode. Reissues (same name, new hash) are merged and their pools
-// unioned, mirroring fetchWeapons. Trait perks only (pc==='frames').
+// Every weapon in the game with the trait-perk POOL it can roll NOW, for Weapon Watch farm
+// watches and the Perk Finder "Farmable" mode. 2026-12-13 rewrite (Diego: Ghosts of the Deep
+// showed Rapacious Appetite, and Ghost Primus showed as farmable): all copies of a weapon
+// (same name|type|slot) are still ONE entry, keyed by the lowest hash so existing farm
+// watches keep resolving, but its perks, icon and source now come from the copy that drops
+// today (weapon-sources.js classifyGroups) instead of a union of every copy ever made.
+//   st: loot | source | open | old | retired | fixed   (retired/fixed are hidden by the
+//   pages unless already watched); acts: activities that drop it; why: one-line reason.
 let WPOOLS = null;
 async function buildWeaponPools(e) {
-  if (WPOOLS) return WPOOLS;
   const man = await loadManifest(e);
+  if (WPOOLS && WPOOLS.version === man.version) return WPOOLS;
   const POP = await perkPopMap(e);   // most-popular perk first, same ordering as fetchWeapons
   const nameCol = (ps) => {
     const s = new Set();
@@ -1612,17 +1629,43 @@ async function buildWeaponPools(e) {
   };
   const groups = {};
   for (const [h, d] of Object.entries(man.items)) {
-    if (d.it !== 3 || !d.tr) continue;
-    const p0 = d.tr[0] ? nameCol(d.tr[0]) : [], p1 = d.tr[1] ? nameCol(d.tr[1]) : [];
-    if (!p0.length && !p1.length) continue;
+    if (d.it !== 3 || !WBUCKET[d.b]) continue;   // every tier, like the old pool (rares included)
     const gk = `${d.n}|${d.ty}|${d.b}`;
-    const g = groups[gk] || (groups[gk] = { hash: Number(h), n: d.n, ty: d.ty || '', tt: d.tt, slot: WBUCKET[d.b] || '', icon: d.icon || '', src: d.src || '', pool: [new Set(), new Set()] });
-    p0.forEach((n) => g.pool[0].add(n)); p1.forEach((n) => g.pool[1].add(n));
-    if (!g.icon && d.icon) g.icon = d.icon;
-    if (!g.src && d.src) g.src = d.src;
+    const g = groups[gk] || (groups[gk] = { key: gk, n: d.n, ty: d.ty || '', b: d.b, versions: [] });
+    const pool = d.tr ? [d.tr[0] ? nameCol(d.tr[0]) : [], d.tr[1] ? nameCol(d.tr[1]) : []] : [[], []];
+    g.versions.push({ h: Number(h), rel: d.rel || 0, rr: !!d.rr, src: d.src || '', tt: d.tt, pool, icon: d.icon || '' });
   }
-  const weapons = Object.values(groups).map((g) => ({ ...g, pool: [[...g.pool[0]], [...g.pool[1]]] }));
-  WPOOLS = { weapons, count: weapons.length };
+  const hasPerks = (v) => v.pool[0].length || v.pool[1].length;
+  const list = Object.values(groups).filter((g) => g.versions.some(hasPerks));
+  const cls = man.loot ? classifyGroups(list, man.loot) : {};
+  const weapons = list.map((g) => {
+    const perkVs = g.versions.filter(hasPerks);
+    const key = Math.min(...perkVs.map((v) => v.h));         // same key the old pool used
+    const c = cls[g.key] || { cur: key, st: 'open', acts: [], why: '', rel: 0, src: '' };
+    const cur = g.versions.find((v) => v.h === c.cur) || perkVs[0];
+    let pool = hasPerks(cur) ? cur.pool : perkVs.slice().sort((a, b) => b.rel - a.rel)[0].pool;
+    if (c.also && c.also.length) {   // listed copy is older than another random copy: show both (weapon-sources.js)
+      const u = [new Set(pool[0]), new Set(pool[1])];
+      for (const v of g.versions) if (c.also.includes(v.h)) { v.pool[0].forEach((n) => u[0].add(n)); v.pool[1].forEach((n) => u[1].add(n)); }
+      pool = [[...u[0]], [...u[1]]];
+    }
+    const tt = g.versions.some((v) => v.tt === 6) ? 6 : (cur.tt || 5);
+    return { hash: key, cur: cur.h, n: g.n, ty: g.ty, tt, slot: WBUCKET[g.b] || '',
+      icon: cur.icon || perkVs.find((v) => v.icon)?.icon || '',
+      src: c.src || cur.src || perkVs.map((v) => v.src).find(Boolean) || '',
+      pool: [pool[0].slice(), pool[1].slice()], st: c.st, acts: c.acts, why: c.why, rel: c.rel, copies: g.versions.length };
+  });
+  // activities the search box can match (typo-tolerant on the page): every loot list plus
+  // every playable raid/dungeon (Pit of Heresy has no badge but is still played).
+  const activities = [];
+  if (man.loot) {
+    const seen = new Set();
+    for (const [n, a] of Object.entries(man.loot.acts)) { activities.push({ n, k: a.k, via: a.via }); seen.add(n); }
+    const nk = (x) => x.toLowerCase().replace(/^the /, '');   // "The Pantheon" == "Pantheon"
+    const seenK = new Set([...seen].map(nk));
+    for (const n of man.loot.playable) if (!seenK.has(nk(n))) { seenK.add(nk(n)); activities.push({ n, k: man.loot.rd?.[n] || 'raid', via: 'source' }); }
+  }
+  WPOOLS = { version: man.version, weapons, count: weapons.length, activities, hasLoot: !!man.loot };
   return WPOOLS;
 }
 
@@ -3529,6 +3572,7 @@ async function main() {
       if (req.url.startsWith('/theme.css')) return sendStatic(req, res, 'theme.css', 'text/css; charset=utf-8');
       if (req.url.startsWith('/banner.js')) return sendStatic(req, res, 'banner.js', 'application/javascript; charset=utf-8');
       if (req.url.startsWith('/perktip.js')) return sendStatic(req, res, 'perktip.js', 'application/javascript; charset=utf-8');
+      if (req.url.startsWith('/weapon-sources.js')) return sendStatic(req, res, 'weapon-sources.js', 'application/javascript; charset=utf-8');
       if (req.url.startsWith('/fonts/')) {
         const f = path.basename(req.url.split('?')[0]);              // no path traversal
         if (/^arimo-\d+\.woff2$/.test(f) && fs.existsSync(path.join(__dirname, 'fonts', f))) {

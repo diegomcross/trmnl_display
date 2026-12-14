@@ -89,6 +89,7 @@ Core priorities, in his words:
 | `manifest-cache.json` | Cached Bungie manifest defs (gitignored). `CACHE_SCHEMA` const invalidates it when the stored shape changes. |
 | `vault-verdict.js` | **Vault Verdict** server (port **8787**): live Armor 3.0 vault triage + weapons API. Reuses `.env` + `tokens.json`. Slims the manifest to `vault-manifest-cache/slim3-<version>.json` (armor + weapons + trait plug sets + drop sources). `node vault-verdict.js probe "name"` dumps one item for debugging. |
 | `vault-verdict.html` | Vault Verdict frontend (served at `/`): verdict engine, set-bonus 4pc/2pc rating panel with drop locations, exotic favorite-stat tuning panel (per-class filter, primary›secondary), DIM query export. |
+| `weapon-sources.js` | **Where a weapon drops NOW** (2026-12-13, DIEGO_RULES §10). Pure ES module, no Node APIs: `buildLootIndex()` (Collections badges + activity reward lists + fireteam-finder playable list, built once per manifest into `MANIFEST.loot`), `classifyGroups()` (status per weapon: loot / source / open / old / retired / fixed), `actScore()` (typo-tolerant activity search). Imported by `vault-verdict.js` AND served at `/weapon-sources.js` so Weapon Watch uses the same matcher the tests check. |
 | `weapon-watch.html` | **Weapon Watch** god-roll tracker UI (served at `/weapons`): pick weapons, tag up to 6 perks (normal/★high priority), wanted masterwork + watched stats; scores every copy in the vault. Copies render as an **organized table** (score, columns 3/4, full stat names + MW badge, kills, location, actions — redesigned 2026-07-06, see "What works now"), direct tag chips, Select-multiple batch mode, smart Vault/Equip, no-jump perk selection. Config → `weapon-watch.json`, tags → `weapon-tags.json` (gitignored). |
 | `weapon-drops.html` | **New Drops dashboard** (served at `/drops`): visual cards for *fresh* drops of watched weapons — weapon art, rolled perk icons, masterwork icon, stats, score/🎯. Per-card actions: **Fav / Keep / Junk** tag chips (`/api/tag`, DIM vocab, active chip clears on re-tap) + Lock + smart Equip/→Vault + Seen. Perk hover popup (`perktip.js`, added 2026-07-09 — was the one page missing it) + PVE/PVP roll chip. Backed by `weapon-seen.json` (gitignored) + `/api/drops/ack`. |
 | `dim-probe.js` | One-off DIM Sync API check (gitignored). Diego runs `node dim-probe.js` to confirm two-way DIM sync works before it's built. |
@@ -117,7 +118,7 @@ Core priorities, in his words:
 | `exotic-usage.json` | Gitignored (2026-12-13): minutes each exotic armor was worn, per class, sampled every 5 min while Destiny runs and the active character is in an activity (not orbit). Feeds the stand-in exotics. |
 | `armor-review.json` | Gitignored: his review answers `{startedAt, seenIds, ratings, answers:{id:{answer,want,chips,note,engine,piece,vs}}, log}`. `seenIds` = every armor id when the review started (anything not in it is a new drop). `ratings` = the latest copy of his browser's `vv-ratings`, so the engine can be re-run with his real ratings. **This is the input for working out his rules.** |
 | `CHECK.cmd` | Double-clickable wrapper for `node tests/guardrails.js`: verifies every locked rule is still implemented. Read-only — never writes to Bungie/DIM, never restarts servers. |
-| `tests/guardrails.js` | The rule-lock test suite (285 checks on 2026-11-27): static code/doc checks plus GET-only checks against the live 8787/3000 servers. `--where` prints LOCAL vs CLOUD session. |
+| `tests/guardrails.js` | The rule-lock test suite (333 checks on 2026-12-13): static code/doc checks plus GET-only checks against the live 8787/3000 servers. `--where` prints LOCAL vs CLOUD session. |
 | `find-orders.js`, `probe-vendor.js`, `resolve.js` | **One-off 2026-06 diagnostics** used to discover where Orders live (bucket `635141261`). Not used by either server; kept for reference. |
 | `orders-catalog.json` / `.md`, `orders-shortened.md` | 2026-07-01 snapshot of all 131 Orders from the manifest, and their keyword-CAPS shortened forms — reference material for the e-ink shortener in `render.js`. Not read at runtime. |
 | `README.md`, `.env.example`, `package.json` | Repo readme, the template for `.env` (Bungie app keys), and npm metadata. |
@@ -134,6 +135,43 @@ Core priorities, in his words:
 
 ## What works now (current state)
 
+- **Weapon sources: where a weapon drops NOW (2026-12-13, DIEGO_RULES §10; `weapon-sources.js`).**
+  - **Bungie signals (manifest 245114.26.10.13):** release trait `traitIds` `releases.vNNN.*` (full item def only;
+    newest copy = the one that drops); random roll = a trait column (WEAPON_PERKS sockets 3/4) with
+    `randomizedPlugSetHash` (Ghost Primus 2505533224 has only `reusablePlugSetHash`); Collections badges under
+    presentation node **498211331** list each raid/dungeon's current loot (a badge counts only when >= 60 % of its
+    weapons' collectible sources name ONE playable raid/dungeon, which drops Season of Dawn / Black Armory / Trials
+    Veteran badges); `DestinyActivityDefinition.rewards[].rewardItems` lists real weapon drops for Portal activities,
+    strikes, Nightfalls, Crucible, Iron Banner, Trials, Gambit, exotic missions (aggregated per playlist type too);
+    `DestinyFireteamFinderActivityGraphDefinition` names = what can still be played (no Leviathan / Crown of Sorrow /
+    Scourge of the Past).
+  - **Statuses** (`classifyGroups`): `loot` on a list · `source` source names a playable raid/dungeon without a badge
+    (Pit of Heresy, Prophecy, Grasp, Shattered Throne) · `open` current-era (v900+) with only Bungie's source text ·
+    `old` pre-Edge-of-Fate (< v900) random roll on no list — shown, tagged "older release", sorted last ·
+    `retired` badge lists newer gear without it, its raid is gone, or a pre-v900 PvP/Nightfall weapon off its list ·
+    `fixed` no random roll. Exotics are never retired/old. **The PvP lists are incomplete** (Iron Banner's lists only
+    the shared Crucible pool — The Forward Path v970 is missing) so they may only retire pre-v900 weapons.
+    A source text borrowed from an OLDER copy (the newest copy often says only "Random Perks: … cannot be
+    reacquired") is a label, never proof. When a list names an older copy and a newer random copy exists (21 raid
+    weapons: Last Wish v400 vs v710, VoG v520 vs v820, Garden v460 vs v810) `also` holds the newer hashes and the
+    pool is the union — Bungie's data can't say which drops. Adept/Timelost/Harrowed inherit the base weapon.
+  - **`/api/weapon-pools`** (`buildWeaponPools`): one entry per name|type|slot, still keyed by the LOWEST hash (farm
+    watches keep resolving), perks/icon/source from the current copy, plus `st`, `acts`, `why`, `rel`, `cur`; and
+    `activities` for the search. Cache invalidates on manifest version. Live: 1272 weapons, 135 activities;
+    loot 276 · open 358 · old 287 · retired 91 · fixed 170 · source 33.
+  - **Manifest cache is `slim7-<ver>.json`** (adds `rel`, `rr` on weapons and `loot`); the download grabs 4 more
+    tables (PresentationNode, Activity, ActivityType, FireteamFinderActivityGraph).
+  - **Weapon Watch:** search box names an activity (typos, plurals, swapped letters, acronyms vog/dsc/gotd; words
+    like strand/void/kinetic never match an activity) → box with its current loot + basis, "Bungie names it as the
+    source" list, "No longer drops here" list, "Did you mean" chips; both lists narrow to it. Retired / fixed weapons
+    are never offered (`HIDDEN_ST`); searching one by name says why. Watched cards fade perks only older copies roll
+    and warn when a tracked perk can't drop (7 of his watches, e.g. No Survivors → Collective Action). `defOf()`
+    falls back by name, which brought back 4 watches saved under dead hashes (Gunnora's Axe, Horror Story,
+    The Supremacy, Reckless Oracle).
+  - **Perk Finder Farmable:** skips retired / fixed unless owned, sorts drops-now before older releases, labels each.
+  - **Armor checked, unchanged:** every Armor 3.0 set is current-era (v900+); the 21 raid/dungeon sets match their
+    badges exactly. ~10 sets show a broad curated label ("Vanguard Ops", "Rewards Pass") where Bungie's reward lists
+    name the playlists — offered to Diego, not changed.
 - **Set controls + stand-in exotics (2026-12-13, DIEGO_RULES §9.2).** Edge-case table, decided case by
   case, in `docs/NEXT_PHASE.md` ("Design + edge cases").
   - **Ratings live on the PC** (`armor-ratings.json`, routes `GET/POST /api/armor/ratings`, above the `/api/armor`

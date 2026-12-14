@@ -22,6 +22,14 @@ input[type=checkbox]{width:15px;height:15px;flex-shrink:0;cursor:pointer}
 .whead .sum{font-size:11.5px}
 .wbody{padding:0 12px 10px;border-top:1px dashed var(--line)}
 .meta{font-size:11.5px;margin:6px 0}
+/* weapon sources (2026-12-13): where a weapon drops NOW, from Bungie's own data */
+.src-loot{color:var(--keep);font-weight:600}
+.src-old{color:var(--dim);font-style:italic}
+.src-ret{color:var(--junk,#e06c6c);font-weight:600}
+.actbox{border:1px solid var(--line);padding:9px 11px;margin-bottom:10px;background:var(--panel2)}
+.actbox h3{font-size:13px;margin:0 0 4px}
+.actbox .count{font-size:11px}
+.actchips{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;font-size:11px;align-items:center}
 .trk{margin:6px 0;padding:8px 10px}
 .trk .thd{font-size:11px;color:var(--gold);text-transform:uppercase;letter-spacing:.08em;font-family:Bahnschrift,"Roboto Condensed",sans-serif;margin-bottom:2px}
 .colh{font-size:10px;text-transform:uppercase;letter-spacing:.08em;margin:8px 0 4px}
@@ -82,6 +90,10 @@ input[type=checkbox]{width:15px;height:15px;flex-shrink:0;cursor:pointer}
 .hperks b{color:var(--keep);font-weight:400}
 .hperks .hp2{color:var(--gold)}
 .hperks{overflow:hidden;text-overflow:ellipsis}
+/* a perk only OLDER copies roll — the copy that drops now can't (2026-12-13) */
+.pk.oldpk{opacity:.45;border-style:dashed}
+.hperks .nodrop{text-decoration:line-through;opacity:.6}
+.nodropwarn{font-size:11px;color:var(--rev);margin:4px 0}
 @media(max-width:520px){
   .tools{gap:4px}
   .pk,.chip{padding:7px 11px}   /* bigger tap targets on phone */
@@ -118,10 +130,52 @@ input[type=checkbox]{width:15px;height:15px;flex-shrink:0;cursor:pointer}
 </div>
 
 <script>
-let DATA={weapons:[],defs:{}}, WATCH={}, TAGS={}, POOLS={}, q='', wSort='attention', wAmmo='', wFilt='', wOnlyHits=false, selMode=false;
+let DATA={weapons:[],defs:{}}, WATCH={}, TAGS={}, POOLS={}, POOLNAME={}, ACTS=[], WS=null, q='', wSort='attention', wAmmo='', wFilt='', wOnlyHits=false, selMode=false;
 // def resolver: owned defs first, else the all-game pool entry (lets you watch weapons you
 // don't own yet — "farm watches"). Pool defs carry owned:false + blank ammo/dmg.
-const defOf=h=>DATA.defs[h]||POOLS[h];
+// Last resort BY NAME: a farm watch saved under a hash that no longer exists in the pool
+// (4 of Diego's watches were invisible this way before 2026-12-13) still shows up.
+const defOf=h=>DATA.defs[h]||POOLS[h]||(WATCH[h]&&WATCH[h].name&&POOLNAME[WATCH[h].name])||undefined;
+// ---- where a weapon drops NOW (2026-12-13, Diego: "understand typos on the name of the dungeon,
+// find the correct weapon loot for that activity and current and correct perks"). The server
+// classifies every weapon from Bungie's manifest (weapon-sources.js); the same module gives
+// the page its typo-tolerant activity matcher.
+import('/weapon-sources.js').then(m=>{WS=m;render();}).catch(()=>{});
+const HIDDEN_ST=new Set(['retired','fixed']);           // never offered as something to farm
+const ST_RANK={loot:0,source:1,open:2,old:3,retired:4,fixed:5};
+const actList=a=>a.length>2?`${a.slice(0,2).join(', ')} +${a.length-2} more`:a.join(', ');
+// one short label for a weapon's current source; the full reason is in the tooltip
+function srcLabel(p,fallback){
+  if(!p) return fallback?esc(fallback):'';
+  const t=` title="${esc(p.why||'')}"`;
+  if(p.st==='loot') return `<span class="src-loot"${t}>drops: ${esc(actList(p.acts||[]))}</span>`;
+  if(p.st==='source') return `<span class="src-loot"${t}>source: ${esc((p.acts||[])[0]||p.src)}</span>`;
+  if(p.st==='retired') return `<span class="src-ret"${t}>no longer drops</span>`;
+  if(p.st==='fixed') return `<span class="src-ret"${t}>fixed perks — never drops with random rolls</span>`;
+  if(p.st==='old') return `<span class="src-old"${t}>older release${p.src?` · was: ${esc(p.src)}`:''}</span>`;
+  return p.src?`<span${t}>${esc(p.src)}</span>`:'';
+}
+const poolFor=d=>d?(d.owned===false?d:POOLNAME[d.n]):null;
+// the activity the search box names, typo-tolerant ("gost of the deap" -> Ghosts of the Deep)
+function actMatches(query){
+  if(!WS||!ACTS.length||query.trim().length<2) return [];
+  return ACTS.map(a=>({a,s:WS.actScore(query,a.n)})).filter(x=>x.s>0).sort((x,y)=>y.s-x.s||x.a.n.length-y.a.n.length).map(x=>x.a);
+}
+// every pool weapon tied to activity a: on its loot list / its source, else Bungie's text names it
+function lootOf(a){
+  const raidish=a.k==='raid'||a.k==='dungeon';
+  const named=p=>p.src&&(raidish?WS.mentionsActivity(p.src,a.n):WS.mentionsWord(p.src,a.n));
+  const drops=[],named2=[],gone=[];
+  for(const p of Object.values(POOLS)){
+    const inActs=(p.acts||[]).includes(a.n);
+    if(inActs&&(p.st==='loot'||p.st==='source')) drops.push(p);
+    else if(inActs&&p.st==='retired') gone.push(p);
+    else if(!inActs&&(p.st==='open'||p.st==='old')&&named(p)) named2.push(p);
+  }
+  const by=(x,y)=>(y.tt===6)-(x.tt===6)||x.n.localeCompare(y.n);
+  return {drops:drops.sort(by),named:named2.sort((x,y)=>ST_RANK[x.st]-ST_RANK[y.st]||by(x,y)),gone:gone.sort(by)};
+}
+let ACTNOW=null, ACTSET=null;   // activity matched by the current search + its weapon names
 const openCards=new Set(), sel=new Set();
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
@@ -168,7 +222,9 @@ const copiesByHash=()=>{const m={};DATA.weapons.forEach(w=>{(m[w.hash]=m[w.hash]
 // strip apostrophes so a search like "archons thunder" still finds "Archon's Thunder" —
 // punctuation-sensitive search was making present weapons look absent
 const normQ=s=>String(s).toLowerCase().replace(/['’]/g,'');
-const matchesQuery=d=>{const ql=normQ(q.trim());return !ql||[d.n,d.ty,d.src,d.slot,d.ammo,d.dmg].some(x=>x&&normQ(x).includes(ql));};
+const matchesQuery=d=>{const ql=normQ(q.trim());if(!ql) return true;if(ACTSET&&ACTSET.has(d.n)) return true;
+  const p=poolFor(d);   // match the CURRENT source text (the old copy's text found Rapacious Appetite)
+  return [d.n,d.ty,p?p.src:d.src,d.slot,d.ammo,d.dmg].some(x=>x&&normQ(x).includes(ql));};
 // tracked perk names for the collapsed header, high-priority (★) first
 const trackedNames=cfg=>Object.entries(cfg.perks||{}).sort((a,b)=>b[1]-a[1]).map(([n,pr])=>({n,hi:pr===2}));
 // BrayTech-style artwork: real weapon + perk icons rendered as square tiles.
@@ -178,7 +234,13 @@ const LKSVG=on=>`<svg viewBox="0 0 24 24" width="12" height="12" fill="none" str
 const pIco=n=>(DATA.perkIcons&&DATA.perkIcons[n])?`<img class="pkico" src="${BN}${DATA.perkIcons[n]}" alt="" loading="lazy">`:'';
 const wTile=(d,badge)=>`<span class="wtile ${d.tt===6?'exotic':'legendary'}">${d.icon?`<img src="${BN}${d.icon}" alt="" loading="lazy">`:''}${badge?`<i class="pw">${badge}</i>`:''}</span>`;
 
-function render(){ renderWatched(); renderAdd(); }
+function render(){
+  // the search names an activity? -> both lists narrow to its CURRENT loot (+ normal matches)
+  ACTNOW=actMatches(q)[0]||null;
+  ACTSET=null;
+  if(ACTNOW){ const L=lootOf(ACTNOW); ACTSET=new Set([...L.drops,...L.named].map(p=>p.n)); }
+  renderWatched(); renderAdd();
+}
 
 // Re-render the watched list while keeping the card you're editing visually fixed.
 // Selecting a perk/stat changes that weapon's best %, which can re-sort the list and
@@ -238,17 +300,22 @@ function renderWatched(){
   $('watched').innerHTML=(entries.length?entries.map(({hash,cfg,d,rankOf,copies,unt,best,hasGod})=>{
     const isOpen=openCards.has(hash);
     const tn=trackedNames(cfg);
-    const hperks=tn.length?`<div class="hperks">${tn.map(p=>`<${p.hi?'b class="hp2"':'b'}>${p.hi?'★':''}${esc(p.n)}</b>`).join(' · ')}</div>`:'';
+    // perks the copy that drops NOW can roll (owned cards list every owned copy's perks)
+    const cp=poolFor(d), nowSet=(cp&&cp.pool&&!HIDDEN_ST.has(cp.st))?new Set(cp.pool.flat()):null;
+    const cantDrop=n=>!!nowSet&&!nowSet.has(n);
+    const NODROP='Only older copies roll this perk — a new drop of this weapon cannot';
+    const hperks=tn.length?`<div class="hperks">${tn.map(p=>`<b class="${p.hi?'hp2':''}${cantDrop(p.n)?' nodrop':''}"${cantDrop(p.n)?` title="${NODROP}"`:''}>${p.hi?'★':''}${esc(p.n)}</b>`).join(' · ')}</div>`:'';
+    const lost=tn.filter(p=>cantDrop(p.n)).map(p=>p.n);
     const vtag=d.versions>1?` <span style="color:var(--dim)">· ${d.versions} versions</span>`:'';
     const head=`<div class="whead" data-open="${hash}">
-      <span class="wl">${wTile(d,best?best+'%':'')}<span class="wtx"><span class="nm">${esc(d.n)}</span> <span class="sum">· ${esc(d.ty)} · ${d.owned===false?`<b style="color:var(--keep)">not owned</b>${d.src?` · farm: ${esc(d.src)}`:''}`:`${copies.length} cop${copies.length===1?'y':'ies'}${unt?` · <b style="color:var(--rev)">${unt} untagged</b>`:''} · best ${best}%`}${vtag} · tracking ${selectedCount(cfg)} criteria</span>${hasGod?'<span class="badge">🎯 GOD ROLL</span>':''}${d.owned===false?'<span class="badge" style="background:rgba(95,208,221,.2);color:var(--keep)">FARM</span>':''}${isOpen?'':hperks}</span></span>
+      <span class="wl">${wTile(d,best?best+'%':'')}<span class="wtx"><span class="nm">${esc(d.n)}</span> <span class="sum">· ${esc(d.ty)} · ${d.owned===false?`<b style="color:var(--keep)">not owned</b>${(d.src||d.st)?` · ${srcLabel(d,d.src)}`:''}`:`${copies.length} cop${copies.length===1?'y':'ies'}${unt?` · <b style="color:var(--rev)">${unt} untagged</b>`:''} · best ${best}%`}${vtag} · tracking ${selectedCount(cfg)} criteria</span>${hasGod?'<span class="badge">🎯 GOD ROLL</span>':''}${d.owned===false?'<span class="badge" style="background:rgba(95,208,221,.2);color:var(--keep)">FARM</span>':''}${isOpen?'':hperks}</span></span>
       <span class="sum">${isOpen?'▾':'▸'}</span></div>`;
     if(!isOpen) return `<div class="card">${head}</div>`;
 
     const mwOpts=[...new Set([...MWS,...copies.map(c=>c.w.mw).filter(Boolean)])];
     const poolBtns=ci=>(d.pool[ci]||[]).map(n=>{
       const pr=(cfg.perks||{})[n]||0;
-      return `<button class="pk ${pr===1?'t1':pr===2?'t2':''}" data-w="${hash}" data-p="${esc(n)}">${pIco(n)}${esc(n)}</button>`;
+      return `<button class="pk ${pr===1?'t1':pr===2?'t2':''}${cantDrop(n)?' oldpk':''}" data-w="${hash}" data-p="${esc(n)}"${cantDrop(n)?` title="${NODROP}"`:''}>${pIco(n)}${esc(n)}</button>`;
     }).join('')||'<span class="note">no random perks in this column</span>';
     const statBtns=STAT_PICK.map(s=>{
       const on=(cfg.stats||[]).includes(s);
@@ -315,8 +382,9 @@ function renderWatched(){
     </div>`:'');
 
     return `<div class="card">${head}<div class="wbody">
-      <div class="meta">${esc(d.ty)} · ${d.slot} · ${d.ammo} · ${d.dmg}${d.src?` · <b>${esc(d.src)}</b>`:''}
+      <div class="meta">${esc(d.ty)} · ${d.slot} · ${d.ammo} · ${d.dmg}${poolFor(d)?` · ${srcLabel(poolFor(d))}`:(d.src?` · <b>${esc(d.src)}</b>`:'')}
         <button class="btn sm red" style="float:right" data-unwatch="${hash}">Unwatch</button></div>
+      ${lost.length?`<div class="nodropwarn">Tracking ${lost.length} perk${lost.length===1?'':'s'} a new drop can't roll (only older copies had ${lost.length===1?'it':'them'}): ${lost.map(esc).join(', ')}. Faded perks below are old-copy only.</div>`:''}
       <div class="trk">
         <div class="thd">Track perks — tap: track → ★ high → off (${trackedCount(cfg)}/6)</div>
         <div class="cols2">
@@ -347,18 +415,42 @@ function renderAdd(){
   const copiesOf=copiesByHash();
   const ql=q.trim().toLowerCase();
   // owned weapons first, then EVERY other weapon in the game (farm watches) — deduped
-  // against owned defs by NAME (pool hashes differ from the reissue-merged owned hashes)
+  // against owned defs by NAME (pool hashes differ from the reissue-merged owned hashes).
+  // Retired / fixed-roll weapons are never offered to farm (Ghost Primus, Rapacious Appetite).
   const ownedNames=new Set(Object.values(DATA.defs).map(d=>d.n));
-  const owned=Object.entries(DATA.defs).filter(([h,d])=>!WATCH[h]&&matchesQuery(d))
+  const ownedHashByName={}; for(const [h,d] of Object.entries(DATA.defs)) ownedHashByName[d.n]=h;
+  const watchedNames=new Set(Object.values(WATCH).map(c=>c&&c.name).filter(Boolean));
+  const isWatched=(h,d)=>!!WATCH[h]||(d.owned===false&&watchedNames.has(d.n));
+  const row=([h,d])=>{const p=poolFor(d);return `<div class="row">
+    <div><div class="rn">${esc(d.n)}${d.owned===false?' <span style="color:var(--keep);font-size:10px">NOT OWNED</span>':''}</div><div class="ri">${esc(d.ty)}${d.slot?` · ${d.slot}`:''}${d.ammo?` · ${d.ammo}`:''}${d.dmg?` · ${d.dmg}`:''}${d.owned===false?'':` · ${(copiesOf[h]||[]).length} in vault`}${p?` · ${srcLabel(p)}`:(d.src?` · ${esc(d.src)}`:'')}</div></div>
+    ${isWatched(h,d)?'<span class="count">watching</span>':`<button class="btn sm" data-watch="${h}">Watch</button>`}</div>`;};
+  // the activity this search names (typo-tolerant) -> its CURRENT loot, from Bungie's lists
+  let actHtml='', shown=new Set();
+  if(ACTNOW){
+    const a=ACTNOW, L=lootOf(a), others=actMatches(q).filter(x=>x!==a).slice(0,4);
+    const entry=p=>{const h=ownedHashByName[p.n]||p.hash;const d=DATA.defs[h]||POOLS[h];shown.add(p.n);return row([h,d]);};
+    const kind={raid:'Raid',dungeon:'Dungeon',type:'Playlist',activity:'Activity'}[a.k]||'Activity';
+    const basis=a.via==='badge'?"Bungie's Collections badge for this activity":a.via==='rewards'?"Bungie's reward list for this activity":"Bungie's item sources (Bungie has no loot list for this one)";
+    actHtml=`<div class="actbox"><h3>${esc(a.n)} <span class="count">· ${kind} · current loot from ${basis}</span></h3>
+      ${L.drops.length?L.drops.map(entry).join(''):'<p class="count">Bungie lists no weapons for this activity.</p>'}
+      ${L.named.length?`<p class="count" style="margin-top:8px">Bungie names ${esc(a.n)} as the source of these, but they're not on a loot list — check in game:</p>${L.named.map(entry).join('')}`:''}
+      ${L.gone.length?`<p class="count" style="margin-top:8px">No longer drops here (older copies): ${L.gone.map(p=>`<span title="${esc(p.why)}">${esc(p.n)}</span>`).join(', ')}</p>`:''}
+      ${others.length?`<div class="actchips">Did you mean: ${others.map(o=>`<button class="btn sm mut" data-actq="${esc(o.n)}">${esc(o.n)}</button>`).join('')}</div>`:''}
+    </div>`;
+  }
+  const owned=Object.entries(DATA.defs).filter(([h,d])=>!WATCH[h]&&!shown.has(d.n)&&matchesQuery(d))
     .sort((a,b)=>a[1].n.localeCompare(b[1].n));
-  const farm=Object.entries(POOLS).filter(([h,d])=>!WATCH[h]&&!ownedNames.has(d.n)&&matchesQuery(d))
-    .sort((a,b)=>a[1].n.localeCompare(b[1].n));
+  const farm=Object.entries(POOLS).filter(([h,d])=>!isWatched(h,d)&&!ownedNames.has(d.n)&&!shown.has(d.n)&&!HIDDEN_ST.has(d.st)&&matchesQuery(d))
+    .sort((a,b)=>(ST_RANK[a[1].st]??2)-(ST_RANK[b[1].st]??2)||a[1].n.localeCompare(b[1].n));
   const rows=[...owned,...farm];
   const cap=ql?200:30;
-  $('allList').innerHTML=rows.slice(0,cap).map(([h,d])=>`<div class="row">
-    <div><div class="rn">${esc(d.n)}${d.owned===false?' <span style="color:var(--keep);font-size:10px">NOT OWNED</span>':''}</div><div class="ri">${esc(d.ty)}${d.slot?` · ${d.slot}`:''}${d.ammo?` · ${d.ammo}`:''}${d.dmg?` · ${d.dmg}`:''}${d.owned===false?'':` · ${(copiesOf[h]||[]).length} in vault`}${d.src?` · ${esc(d.src)}`:''}</div></div>
-    <button class="btn sm" data-watch="${h}">Watch</button></div>`).join('')
-    +(rows.length>cap?`<p class="count">…${rows.length-cap} more — refine the search.</p>`:'');
+  // searched a weapon we deliberately don't offer? say why instead of showing nothing
+  const qn=normQ(q.trim());
+  const hid=qn.length>=3?Object.values(POOLS).filter(p=>HIDDEN_ST.has(p.st)&&!ownedNames.has(p.n)&&!shown.has(p.n)&&!isWatched(p.hash,p)&&normQ(p.n).includes(qn)).slice(0,6):[];
+  $('allList').innerHTML=actHtml+(actHtml&&rows.length?'<p class="count" style="margin:4px 0">Other matches</p>':'')
+    +rows.slice(0,cap).map(row).join('')
+    +(rows.length>cap?`<p class="count">…${rows.length-cap} more — refine the search.</p>`:'')
+    +hid.map(p=>`<p class="count">Not offered to farm: <b>${esc(p.n)}</b> — ${esc(p.why||'')}</p>`).join('');
 }
 
 const save=()=>fetch('/api/watch',{method:'POST',body:JSON.stringify(WATCH)});
@@ -386,8 +478,9 @@ const copyIds=hash=>DATA.weapons.filter(w=>w.hash===Number(hash)||String(w.hash)
 document.body.addEventListener('click',async e=>{
   // native controls (tag/mw selects, checkboxes) are handled by the change listener
   if(e.target.closest('select,input[type=checkbox]')) return;
-  const t=e.target.closest('[data-open],[data-watch],[data-unwatch],[data-lock],[data-equip],[data-vault],[data-ctag],[data-selall],[data-selnone],[data-btag],[data-block],[data-junkrest],[data-wammo],[data-wfilt],.pk');
+  const t=e.target.closest('[data-actq],[data-open],[data-watch],[data-unwatch],[data-lock],[data-equip],[data-vault],[data-ctag],[data-selall],[data-selnone],[data-btag],[data-block],[data-junkrest],[data-wammo],[data-wfilt],.pk');
   if(!t) return;
+  if(t.dataset.actq!==undefined){ q=t.dataset.actq; $('q').value=q; render(); return; }
   if(t.dataset.wammo!==undefined){ wAmmo=t.dataset.wammo; renderWatched(); }
   else if(t.dataset.wfilt!==undefined){ wFilt=t.dataset.wfilt; renderWatched(); }
   else if(t.dataset.open){ openCards.has(t.dataset.open)?openCards.delete(t.dataset.open):openCards.add(t.dataset.open); renderWatched(); }
@@ -465,7 +558,7 @@ async function load(fresh){
     ]);
     if(d.error) throw new Error(d.error);
     DATA=d; WATCH=w||{}; TAGS=tg||{};
-    if(wp&&wp.weapons){ POOLS={}; for(const p of wp.weapons) POOLS[p.hash]={...p,ammo:'',dmg:'',versions:0,owned:false}; }
+    if(wp&&wp.weapons){ POOLS={}; POOLNAME={}; for(const p of wp.weapons){ POOLS[p.hash]={...p,ammo:'',dmg:'',versions:0,owned:false}; POOLNAME[p.n]=POOLS[p.hash]; } ACTS=wp.activities||[]; }
     if(window.PerkTip) PerkTip.init({perkDescs:DATA.perkDescs,perkInsights:DATA.perkInsights});
     $('status').textContent=`${DATA.weapons.length} weapons · synced ${new Date(d.fetchedAt).toLocaleTimeString()}`;
     render();

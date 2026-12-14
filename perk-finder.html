@@ -83,6 +83,7 @@ input:focus,select:focus{outline:none;border-color:var(--gold)}
 .modesw{display:flex;gap:4px}
 .owned{flex:0 0 auto;font-family:Bahnschrift,sans-serif;font-size:9px;letter-spacing:.04em;text-transform:uppercase;color:var(--keep);border:1px solid var(--keep);padding:1px 5px}
 .wsrc{font-size:10px;color:var(--dim)}
+.src-loot{color:var(--keep)} .src-old{font-style:italic} .src-ret{color:var(--junk)}
 .big{text-align:center;color:var(--mut);padding:26px 12px;font-size:13px}
 /* 3-star favorite grade — favorites score every weapon in the vault */
 .favstars{flex:0 0 auto;display:inline-flex;gap:1px;cursor:pointer;line-height:1}
@@ -424,33 +425,49 @@ async function renderMatches(){
   }).join(''):'<div class="big">None of your copies can roll this combo. Try Farmable →</div>';
 }
 
+// Where a weapon drops NOW (2026-12-13): the server classifies every weapon from Bungie's
+// manifest and its pool is the CURRENT copy's perks only (Diego said yes to dropping the old
+// all-copies union). Retired + fixed-roll weapons can't drop, so they're left out unless owned.
+const ST_RANK={loot:0,source:1,open:2,old:3,retired:4,fixed:5};
+const farmable=wp=>(wp.st!=='retired'&&wp.st!=='fixed')||OWNEDW.has(wp.n);
+function srcLine(wp,cls){
+  const a=wp.acts||[], t=` title="${esc(wp.why||'')}"`, lst=a.length>2?`${a.slice(0,2).join(', ')} +${a.length-2} more`:a.join(', ');
+  const txt=wp.st==='loot'?`<span class="src-loot">drops: ${esc(lst)}</span>`
+    :wp.st==='source'?`<span class="src-loot">source: ${esc(a[0]||wp.src)}</span>`
+    :wp.st==='retired'?'<span class="src-ret">no longer drops</span>'
+    :wp.st==='fixed'?'<span class="src-ret">fixed perks</span>'
+    :wp.st==='old'?`<span class="src-old">older release${wp.src?' · was: '+esc(wp.src):''}</span>`
+    :(wp.src?esc(wp.src):'');
+  return txt?`<div class="${cls}"${t}>${txt}</div>`:'';
+}
 async function renderFarmable(){
   if(!WPOOLS){ $('matches').innerHTML='<div class="big">Loading every weapon that can roll this…</div>';
-    try{ WPOOLS=(await fetch('/api/weapon-pools').then(r=>r.json())).weapons||[]; }catch{ WPOOLS=[]; } }
+    try{ WPOOLS=((await fetch('/api/weapon-pools').then(r=>r.json())).weapons||[]); }catch{ WPOOLS=[]; } }
   if(bmode==='perks'){
     const rows=[];
-    for(const wp of WPOOLS){ const sc=flatPool(wp); if(sc) rows.push({wp,sc,owned:OWNEDW.has(wp.n)}); }
-    rows.sort((a,b)=>b.sc.hit-a.sc.hit||(b.owned-a.owned)||a.wp.n.localeCompare(b.wp.n));
+    for(const wp of WPOOLS){ if(!farmable(wp)) continue; const sc=flatPool(wp); if(sc) rows.push({wp,sc,owned:OWNEDW.has(wp.n)}); }
+    rows.sort((a,b)=>b.sc.hit-a.sc.hit||(b.owned-a.owned)||((ST_RANK[a.wp.st]??2)-(ST_RANK[b.wp.st]??2))||a.wp.n.localeCompare(b.wp.n));
     $('matchcount').textContent=`(${rows.length} weapon${rows.length===1?'':'s'})`;
     $('matches').innerHTML=rows.length?rows.slice(0,80).map(r=>{
       const wp=r.wp, exotic=wp.tt===6;
       const tile=`<span class="wtile ${exotic?'exotic':''}">${wp.icon?`<img src="${BN}${wp.icon}" loading="lazy">`:''}</span>`;
       const hits=r.sc.marks.map(m=>`<span>${PICONS[m.n]?`<img src="${BN}${PICONS[m.n]}">`:''}${esc(m.n)}</span>`).join('');
-      const src=wp.src?`<div class="wsub" style="opacity:.7">${esc(wp.src)}</div>`:'';
+      const src=srcLine(wp,'wsub');
       return `<div class="match clk ${r.owned?'':'full'}" data-wp="${esc(wp.n)}">${tile}<div class="mx"><div class="wn">${esc(wp.n)}</div><div class="wsub">${esc(wp.ty||wp.slot||'')}</div><div class="mhit">${hits}</div>${src}</div>${r.owned?'<span class="owned">owned</span>':`<span class="score full">${r.sc.hit}/${SEL.size}</span>`}</div>`;
     }).join(''):'<div class="big">No weapon can roll these perks.</div>';
     return;
   }
   const rows=[];
-  for(const wp of WPOOLS){ const sc=poolMatch(wp); if(sc&&sc.full){ rows.push({wp,sc,owned:OWNEDW.has(wp.n)}); } }
-  // owned frames first (you already have it — just chase the roll), then by name
-  rows.sort((a,b)=>(b.owned-a.owned)||a.wp.n.localeCompare(b.wp.n));
+  for(const wp of WPOOLS){ if(!farmable(wp)) continue; const sc=poolMatch(wp); if(sc&&sc.full){ rows.push({wp,sc,owned:OWNEDW.has(wp.n)}); } }
+  // owned frames first (you already have it — just chase the roll), then drops-now before
+  // older releases, then by name
+  rows.sort((a,b)=>(b.owned-a.owned)||((ST_RANK[a.wp.st]??2)-(ST_RANK[b.wp.st]??2))||a.wp.n.localeCompare(b.wp.n));
   $('matchcount').textContent=`(${rows.length} weapon${rows.length===1?'':'s'})`;
   $('matches').innerHTML=rows.length?rows.slice(0,80).map(r=>{
     const wp=r.wp, exotic=wp.tt===6;
     const tile=`<span class="wtile ${exotic?'exotic':''}">${wp.icon?`<img src="${BN}${wp.icon}" alt="" loading="lazy">`:''}</span>`;
     const hits=r.sc.marks.map(m=>`<span><i class="mslot">S${m.slot}</i>${PICONS[m.n]?`<img src="${BN}${PICONS[m.n]}" alt="">`:''}${esc(m.n)}</span>`).join('');
-    const src=wp.src?`<div class="wsrc">${esc(wp.src)}</div>`:'';
+    const src=srcLine(wp,'wsrc');
     return `<div class="match clk ${r.owned?'':'full'}" data-wp="${esc(wp.n)}">${tile}
       <div class="mx"><div class="wn">${esc(wp.n)}</div>
         <div class="wsub">${esc(wp.ty||wp.slot||'')}</div>
@@ -579,7 +596,7 @@ function renderFarmCard(){
     return `<button class="pk ${pr===1?'t1':pr===2?'t2':''}" data-pick="${esc(pn)}" data-pn="${esc(pn)}">${PICONS[pn]?`<img src="${BN}${PICONS[pn]}">`:''}${esc(pn)}</button>`;
   }).join('')||'<span class="count">—</span>'}</div></div>`;
   $('wcbox').innerHTML=`<div class="wchead"><span class="wtile ${wp.tt===6?'exotic':''}">${wp.icon?`<img src="${BN}${wp.icon}">`:''}</span>
-    <div><div class="wcn">${esc(wp.n)}</div><div class="count">${esc(wp.ty||wp.slot||'')}${wp.src?' · '+esc(wp.src):''}</div></div></div>
+    <div><div class="wcn">${esc(wp.n)}</div><div class="count">${esc(wp.ty||wp.slot||'')}</div>${srcLine(wp,'count')}</div></div>
     <div class="count" style="margin:6px 0 2px">Tap: track → ★ high → off (${tracked}/6) — saved to Weapon Watch.</div>
     <div class="cols2">${col(wp.pool[0],0)}${col(wp.pool[1],1)}</div>
     <div class="wcacts"><button class="btn sm" data-wact="savewatch" style="margin-left:auto">Save to Weapon Watch</button></div>

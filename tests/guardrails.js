@@ -320,6 +320,101 @@ async function fetchOk(url, ms) {
     has('vault-verdict.js', 'None of the ${rows.length} builds that use', 'Rule 4: junk reasons name every build that passed on the piece');
   }
 
+  // ------------------------------------------- weapon sources (2026-12-13, DIEGO_RULES §10)
+  // "find the correct weapon loot for that activity and current and correct perks" + no
+  // unobtainable weapons (Ghost Primus). Fixtures mirror the real manifest cases.
+  sect('Weapon sources — where a weapon drops NOW');
+  {
+    let W = null;
+    try { W = await import('../weapon-sources.js'); } catch (e) { bad('weapon-sources.js loads', String(e).slice(0, 80)); }
+    if (W) {
+      // --- loot index from tiny Bungie-shaped tables
+      const items = {
+        1: { itemType: 3, traitIds: ['releases.v970.core'] },   // No Survivors (current)
+        2: { itemType: 3, traitIds: ['releases.v710.season'] }, // Rapacious Appetite (old)
+        3: { itemType: 3, traitIds: ['releases.v470.season'] }, // seasonal badge weapon
+        4: { itemType: 3, traitIds: ['releases.v960.core'] },   // Crucible list weapon
+        5: { itemType: 3, traitIds: ['releases.v450.season'] }, // Menagerie weapon
+      };
+      const collectibles = {
+        11: { itemHash: 1, sourceString: 'Source: "Ghosts of the Deep" Dungeon' },
+        13: { itemHash: 3, sourceString: 'Source: Sundial Activity on Mercury' },
+        15: { itemHash: 5, sourceString: 'Acquired from the Menagerie aboard the Leviathan.' },
+      };
+      const nodes = {
+        498211331: { children: { presentationNodes: [{ presentationNodeHash: 100 }, { presentationNodeHash: 200 }, { presentationNodeHash: 300 }] } },
+        100: { children: { collectibles: [{ collectibleHash: 11 }] } },
+        200: { children: { collectibles: [{ collectibleHash: 13 }] } },
+        300: { children: { collectibles: [{ collectibleHash: 15 }] } },
+      };
+      const activities = {
+        a: { activityTypeHash: 608898761, displayProperties: { name: 'Ghosts of the Deep' } },
+        b: { activityTypeHash: 2043403989, displayProperties: { name: 'Leviathan' } },
+        c: { activityTypeHash: 2043403989, displayProperties: { name: 'Crown of Sorrow' } },
+        d: { activityTypeHash: 9, displayProperties: { name: 'Control' }, rewards: [{ rewardItems: [{ itemHash: 4 }] }] },
+      };
+      const activityTypes = { 9: { displayProperties: { name: 'The Crucible' } } };
+      const ffGraph = { x: { displayProperties: { name: 'Ghosts of the Deep' } } };
+      let L = null;
+      try { L = W.buildLootIndex({ items, collectibles, nodes, activities, activityTypes, ffGraph }); } catch (e) { bad('buildLootIndex runs', String(e).slice(0, 80)); }
+      if (L) {
+        check('A dungeon\'s Collections badge becomes its current loot list', JSON.stringify(L.acts['Ghosts of the Deep']?.w) === '[1]');
+        check('Old seasonal / Menagerie badges are NOT treated as activity loot', !Object.values(L.acts).some((a) => a.w.includes(3) || a.w.includes(5)));
+        check('Raids missing from the fireteam finder count as gone (Leviathan, Crown of Sorrow)', L.vaulted.includes('Leviathan') && L.vaulted.includes('Crown of Sorrow') && L.playable.includes('Ghosts of the Deep'));
+        check('Activity reward lists become loot (Crucible playlist)', L.acts.Crucible?.w.includes(4) && L.acts.Control?.w.includes(4));
+      }
+      // --- classification, using the real cases
+      const loot = { acts: { 'Last Wish': { k: 'raid', via: 'badge', w: [100], mx: 400 }, 'Ghosts of the Deep': { k: 'dungeon', via: 'badge', w: [10], mx: 970 }, 'Iron Banner': { k: 'type', via: 'rewards', w: [40], mx: 970 } },
+        playable: ['Ghosts of the Deep', 'Prophecy'], vaulted: ['Leviathan', 'Crown of Sorrow'], rd: {} };
+      const G = (key, ...vs) => ({ key, n: key, versions: vs });
+      const C = W.classifyGroups([
+        G('No Survivors', { h: 9, rel: 710, rr: true, src: '"Ghosts of the Deep" Dungeon', tt: 5 }, { h: 10, rel: 970, rr: true, src: 'Random Perks: This item cannot be reacquired from Collections.', tt: 5 }),
+        G('Rapacious Appetite', { h: 20, rel: 710, rr: true, src: '"Ghosts of the Deep" Dungeon', tt: 5 }),
+        G('Ghost Primus', { h: 30, rel: 300, rr: false, src: 'Leviathan raid.', tt: 5 }),
+        G('The Forward Path', { h: 41, rel: 970, rr: true, src: 'Complete Iron Banner matches and earn rank-up packages from Lord Saladin.', tt: 5 }),
+        G('Talons of the Eagle', { h: 42, rel: 400, rr: true, src: 'Complete Iron Banner matches and earn rank-up packages from Lord Saladin.', tt: 5 }),
+        G('Calusea Noblesse', { h: 50, rel: 450, rr: true, src: 'Acquired from the raid "Crown of Sorrow."', tt: 5 }),
+        G('Berenger\'s Memory', { h: 51, rel: 450, rr: true, src: 'Acquired from the Menagerie aboard the Leviathan.', tt: 5 }),
+        G('Adjudicator', { h: 60, rel: 970, rr: true, src: '"Prophecy" Dungeon', tt: 5 }),
+        G('Seraph Revolver', { h: 70, rel: 970, rr: true, src: '', tt: 5 }, { h: 71, rel: 700, rr: true, src: '"Prophecy" Dungeon', tt: 5 }),
+        G('The Navigator', { h: 80, rel: 710, rr: false, src: '"Ghosts of the Deep" Dungeon', tt: 6 }),
+        G('Round Robin', { h: 90, rel: 700, rr: true, src: 'Exploring Neomuna', tt: 5 }),
+        G('No Survivors (Adept)', { h: 11, rel: 970, rr: true, src: '', tt: 5 }),
+        G('The Supremacy', { h: 100, rel: 400, rr: true, src: 'Last Wish raid.', tt: 5 }, { h: 101, rel: 710, rr: true, src: '', tt: 5 }),
+      ], loot);
+      check('List names an older copy but a newer one exists: both copies\' perks count, no guessing (The Supremacy)', C['The Supremacy']?.st === 'loot' && C['The Supremacy'].cur === 100 && JSON.stringify(C['The Supremacy'].also) === '[101]');
+      check('Reissued weapon: the copy on the loot list is the one used (its perks, not every copy\'s)', C['No Survivors']?.st === 'loot' && C['No Survivors'].cur === 10);
+      check('Filler source text on the newest copy falls back to a real one for the label', C['No Survivors']?.src === '"Ghosts of the Deep" Dungeon');
+      check('Old copy missing from the dungeon\'s current list = retired (Rapacious Appetite)', C['Rapacious Appetite']?.st === 'retired');
+      check('Fixed-roll legendary is never farmable (Ghost Primus)', C['Ghost Primus']?.st === 'fixed');
+      check('Current-era weapon missing from an incomplete playlist list is NOT retired (The Forward Path)', C['The Forward Path']?.st === 'open');
+      check('Pre-Edge-of-Fate playlist weapon missing from its list = retired', C['Talons of the Eagle']?.st === 'retired');
+      check('Weapon from a raid that can no longer be played = retired (Crown of Sorrow)', C['Calusea Noblesse']?.st === 'retired');
+      check('"aboard the Leviathan" (Menagerie) is not the Leviathan raid', C['Berenger\'s Memory']?.st !== 'retired' || !/Leviathan/.test(C['Berenger\'s Memory']?.why));
+      check('Playable dungeon with no badge: its source names it (Prophecy)', C.Adjudicator?.st === 'source' && C.Adjudicator.acts[0] === 'Prophecy');
+      check('A source borrowed from an OLDER copy is only a label, never proof of where it drops', C['Seraph Revolver']?.st === 'open');
+      check('Exotics are never retired or hidden (The Navigator keeps its dungeon)', C['The Navigator']?.st === 'source');
+      check('Older release not on any list is tagged "old", not hidden and not called current', C['Round Robin']?.st === 'old');
+      check('Adept copy inherits its base weapon\'s activity', C['No Survivors (Adept)']?.st === 'loot' && C['No Survivors (Adept)'].acts[0] === 'Ghosts of the Deep');
+      // --- typo-tolerant activity search
+      const acts = ['Ghosts of the Deep', 'Deep Stone Crypt', 'Vault of Glass', 'Trials of Osiris', 'Iron Banner', 'Prophecy', 'STRANDED', "Warlord's Ruin", 'Sundered Doctrine'];
+      const top = (q) => acts.map((n) => [n, W.actScore(q, n)]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+      const cases = [['GHOSTS OF THE DEEP', 'Ghosts of the Deep'], ['gost of the deap', 'Ghosts of the Deep'], ['gotd', 'Ghosts of the Deep'],
+        ['deep', 'Ghosts of the Deep'], ['vault of glas', 'Vault of Glass'], ['vog', 'Vault of Glass'], ['dsc', 'Deep Stone Crypt'],
+        ['trails of osiris', 'Trials of Osiris'], ['iron baner', 'Iron Banner'], ['profecy', 'Prophecy'], ['warlords ruin', "Warlord's Ruin"],
+        ['sundred doctrin', 'Sundered Doctrine'], ['strand', ''], ['void', ''], ['no survivors', ''], ['the', '']];
+      const miss = cases.filter(([q, want]) => top(q) !== want).map(([q, want]) => `"${q}"->${top(q) || 'none'} (want ${want || 'none'})`);
+      check('Activity search tolerates typos, plurals, swapped letters and acronyms; weapon words never match', miss.length === 0, miss.join('; '));
+    }
+    has('vault-verdict.js', 'const cls = man.loot ? classifyGroups(list, man.loot) : {};', 'Weapon pools take perks/source from the copy that drops now');
+    has('vault-verdict.js', 'const key = Math.min(...perkVs.map((v) => v.h));', 'Pool entries keep the old key so existing farm watches still resolve');
+    has('vault-verdict.js', 'slim7-${version}.json', 'Manifest cache carries release + random-roll + loot index (slim7)');
+    has('vault-verdict.js', "startsWith('/weapon-sources.js')", 'Pages get the same activity matcher as the server tests');
+    has('weapon-watch.html', "const HIDDEN_ST=new Set(['retired','fixed']);", 'Weapon Watch never offers retired / fixed-roll weapons to farm');
+    has('weapon-watch.html', '(WATCH[h]&&WATCH[h].name&&POOLNAME[WATCH[h].name])', 'A watch saved under a stale hash still shows (by name)');
+    has('perk-finder.html', "const farmable=wp=>(wp.st!=='retired'&&wp.st!=='fixed')||OWNEDW.has(wp.n);", 'Perk Finder Farmable lists only weapons that can still drop');
+  }
+
   // -------------------------------------------------------------- perk lists (RULES sect 5)
   sect('Perk lists & Perk Finder');
   has('vault-verdict.js', /tt === 6\) continue; \/\/ skip exotics/, 'perk library skips exotic weapons');
@@ -529,6 +624,21 @@ async function fetchOk(url, ms) {
         check('perk icons + descriptions ride along', !!w.perkIcons && !!w.perkDescs);
         check('autoFav flag present (green vs pink favorites)', ws.some((x) => 'autoFav' in x));
       } catch (e) { bad('/api/weapons reachable', String(e).slice(0, 80)); }
+      try {   // weapon sources against Bungie's live data (2026-12-13)
+        const p = await (await fetchOk('http://127.0.0.1:8787/api/weapon-pools', 120000)).json();
+        const ws = p.weapons || [], by = (n) => ws.find((x) => x.n === n);
+        check('/api/weapon-pools carries the loot index (' + (p.activities || []).length + ' activities)', p.hasLoot && (p.activities || []).length > 50);
+        const gotd = ws.filter((x) => (x.acts || []).includes('Ghosts of the Deep') && x.st === 'loot' && x.tt !== 6 && !/\(Adept\)$/.test(x.n)).map((x) => x.n).sort();
+        check('Ghosts of the Deep = No Survivors, New Pacific Epitaph, Cold Comfort, Greasy Luck (+ their Adept copies)', JSON.stringify(gotd) === JSON.stringify(['Cold Comfort', 'Greasy Luck', 'New Pacific Epitaph', 'No Survivors']), gotd.join(', '));
+        check('Rapacious Appetite is retired, Ghost Primus is fixed-roll', by('Rapacious Appetite')?.st === 'retired' && by('Ghost Primus')?.st === 'fixed');
+        const ns = by('No Survivors');
+        check('No Survivors shows only perks its current copy rolls (no Surplus / Discord)', ns && ns.st === 'loot' && !ns.pool.flat().includes('Surplus') && !ns.pool.flat().includes('Discord') && ns.pool[0].includes('Demolitionist'));
+        check('Current Iron Banner weapons are not called retired (The Forward Path)', by('The Forward Path') && by('The Forward Path').st !== 'retired');
+        const watch = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'weapon-watch.json'), 'utf8')); } catch { return {}; } })();
+        const names = new Set(ws.map((x) => x.n));
+        const lost = Object.values(watch).filter((c) => c && c.name && !names.has(c.name)).map((c) => c.name);
+        check('Every watched weapon still has a pool entry by name', lost.length === 0, lost.join(', '));
+      } catch (e) { bad('/api/weapon-pools reachable', String(e).slice(0, 80)); }
       try {
         const a = await (await fetchOk('http://127.0.0.1:8787/api/auto', 10000)).json();
         const thr = (a.cfg && a.cfg.thr) || {};
