@@ -4,17 +4,20 @@
 > "What works now" and delete it here. Older dated entries live in
 > `docs/NEXT_PHASE_HISTORY.md` — history, not instructions.
 
-## Where we are (2026-12-13, late — weapon sources BUILT; see HANDOFF "Weapon sources")
+## Where we are (2026-12-13, night — Bungie playlist names on armor sets BUILT)
+
+Diego said yes to the armor offer: set rows now show a grey "Bungie lists: …" line under his curated label
+(HANDOFF "Set drop locations", DIEGO_RULES §10). 343 / 0 guardrails, headless Edge at 1440 + 390 px, 0 errors.
+Nothing new is pending from it. Open items below, renumbered.
+
+## Earlier (2026-12-13, late — weapon sources BUILT; see HANDOFF "Weapon sources")
 
 Weapon Watch / Perk Finder now take each weapon's loot, source and perks from Bungie's own data
 (`weapon-sources.js`, DIEGO_RULES §10). Tested: 333 / 0 guardrails (25 new source checks incl. live GotD),
 headless Edge on /weapons (GotD + typo search, Iron Banner, Trials typo, strand, Ghost Primus note, 1440 + 390 px,
 0 console errors, 0 writes) and /perks Farmable.
 Open:
-1. **Offer to Diego (not built):** armor set rows could show Bungie's playlist names next to the short curated label
-   for ~10 sets (Bushido / Techsec / Eutechnology / Luminopotent / Ferropotent / Smoke Jumper → specific Portal
-   playlists; Disaster Corps / Last Discipline / Wild Anthem → Crucible playlists; Triumphal Anthem). Ask first —
-   the short labels were his choice (`CURATED_SRC`).
+1. ~~Armor playlist names~~ — BUILT 2026-12-13 (he said yes).
 2. 7 of his watches track perks only older copies roll (shown in the card). His call whether to untrack.
 3. His Chrome still has to answer the one-time "browser vs PC ratings" box, if they differ.
 4. Hunter / Titan ★: stand-ins cover them until he stars exotics there.

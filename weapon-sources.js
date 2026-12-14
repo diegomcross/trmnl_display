@@ -212,6 +212,55 @@ function classifyGroups(groups, loot) {
   return out;
 }
 
+// ---- armor sets: which playlists Bungie's reward lists name (2026-12-13, Diego: "yes, show
+// bungie's playlist names next to the armor labels"). Raid/dungeon armor is never on a reward
+// list (those only say "Powerful Gear"), so this only fills in the broad sets ("Vanguard Ops",
+// "Rewards Pass") with the specific places Bungie lists them.
+//   -> { setHash: { s: 'short line', f: 'full list for the hover' } }
+// Rules: activities grouped by their type. PvP playlists (Crucible, Iron Banner, Trials, Gambit)
+// show just the playlist — its sub-modes (Control, Clash) add nothing. Other types list the
+// activity names when there are 3 or fewer, else a count (full names in the hover). Only
+// activities still in the fireteam finder are named; a type whose listed activities are all
+// gone (Disaster Corps: only Crucible events like Red Rum) still shows the type, never names.
+const PVP_TYPES = new Set(['The Crucible', 'Iron Banner', 'Trials of Osiris', 'Gambit']);
+const ARMOR_TYPE_LABEL = { 'The Crucible': 'Crucible', 'Vanguard Op': 'Vanguard Ops', Mission: 'Strikes',
+  'Exotic Mission': 'Exotic Missions', Nightfall: 'Nightfalls' };
+function armorSetActs({ sets, activities, activityTypes, ffGraph }) {
+  const ff = new Set(Object.values(ffGraph || {}).map((g) => norm(g.displayProperties?.name)).filter(Boolean));
+  const setOf = {};
+  for (const [h, s] of Object.entries(sets || {})) for (const ih of s.setItems || []) setOf[ih] = h;
+  const per = {};   // setHash -> typeName -> {c: count, names: Set}
+  for (const a of Object.values(activities || {})) {
+    const hit = new Set();
+    for (const r of a.rewards || []) for (const ri of r.rewardItems || []) if (setOf[ri.itemHash]) hit.add(setOf[ri.itemHash]);
+    if (!hit.size) continue;
+    const tn = activityTypes?.[a.activityTypeHash]?.displayProperties?.name || '';
+    if (!tn) continue;
+    const n = baseActName(a.originalDisplayProperties?.name || a.displayProperties?.name);
+    const named = n && norm(n) !== norm(tn) && !/^quickplay$/i.test(n) && ff.has(norm(n));
+    for (const sh of hit) {
+      const t = ((per[sh] = per[sh] || {})[tn] = per[sh][tn] || { c: 0, names: new Set() });
+      t.c++;
+      if (named && !PVP_TYPES.has(tn)) t.names.add(n);
+    }
+  }
+  const out = {};
+  for (const [sh, types] of Object.entries(per)) {
+    const ts = Object.entries(types).sort((x, y) => (PVP_TYPES.has(y[0]) - PVP_TYPES.has(x[0])) || (y[1].c - x[1].c));
+    const short = [], full = [];
+    for (const [tn, t] of ts) {
+      const lbl = ARMOR_TYPE_LABEL[tn] || tn, names = [...t.names].sort();
+      // a non-PvP type whose only entries are gone/unnamed is kept only if it's a real playlist
+      if (!names.length && !PVP_TYPES.has(tn) && !(tn in ARMOR_TYPE_LABEL) && tn !== 'Solo Ops') continue;
+      if (lbl === 'Strikes' && !names.length) continue;
+      short.push(names.length && names.length <= 3 ? `${lbl}: ${names.join(', ')}` : names.length ? `${lbl} (${names.length})` : lbl);
+      full.push(names.length ? `${lbl}: ${names.join(', ')}` : lbl);
+    }
+    if (short.length) out[sh] = { s: short.join(' · '), f: full.join('\n') };
+  }
+  return out;
+}
+
 // ---- fuzzy activity search (shared by the server tests and the page) ----
 const STOP = new Set(['of', 'the', 'a', 'an', 'and']);
 // edit distance where swapping two neighbouring letters counts as ONE typo ("trails" -> "trials")
@@ -258,4 +307,4 @@ function actScore(query, name) {
   return Math.max(1, 90 - total * 10 - (nt.length - q.length) * 3);
 }
 
-export { relNum, isRandomRoll, buildLootIndex, classifyGroups, mentionsActivity, mentionsWord, actScore, norm, baseActName, BADGES_NODE };
+export { relNum, isRandomRoll, buildLootIndex, classifyGroups, armorSetActs, mentionsActivity, mentionsWord, actScore, norm, baseActName, BADGES_NODE };

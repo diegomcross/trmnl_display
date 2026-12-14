@@ -532,3 +532,8 @@ Put to him as one sentence each; his reply, verbatim: *"yes to 1, 3 and 4"*, the
   drops now can roll**, not the union of every copy ever made.
 - Where Bungie's data is ambiguous, show both and say so (raid weapons whose badge lists an older copy while a newer
   copy exists: perks of both). Current-era (v900+) weapons are never called retired from an incomplete list.
+- He said *"yes, show bungie's playlist names next to the armor labels"* (2026-12-13) → armor set rows keep his
+  short curated label (`CURATED_SRC`) and add a grey **"Bungie lists: …"** line underneath, from Bungie's activity
+  reward lists (`armorSetActs()` in weapon-sources.js). The label is never replaced. The line is hidden when it
+  says the same thing as the label (Cyberserpent Null: Gambit = Gambit). Raid/dungeon armor never gets one (those
+  reward lists only say "Powerful Gear").

@@ -405,6 +405,24 @@ async function fetchOk(url, ms) {
         ['sundred doctrin', 'Sundered Doctrine'], ['strand', ''], ['void', ''], ['no survivors', ''], ['the', '']];
       const miss = cases.filter(([q, want]) => top(q) !== want).map(([q, want]) => `"${q}"->${top(q) || 'none'} (want ${want || 'none'})`);
       check('Activity search tolerates typos, plurals, swapped letters and acronyms; weapon words never match', miss.length === 0, miss.join('; '));
+      // --- armor sets: Bungie's playlist names (2026-12-13)
+      const T = { 10: 'The Crucible', 11: 'Mission', 12: 'Solo Ops', 13: 'Iron Banner' };
+      const act = (n, t, ...ih) => ({ displayProperties: { name: n }, activityTypeHash: t, rewards: [{ rewardItems: ih.map((h) => ({ itemHash: h })) }] });
+      const ff = Object.fromEntries(['Control', 'Exodus Crash', 'Quickplay', 'Skywatch', 'A', 'B', 'C', 'D', 'Fortress'].map((n, i) => [i, { displayProperties: { name: n } }]));
+      const SA = W.armorSetActs({
+        sets: { 1: { setItems: [101, 102] }, 2: { setItems: [201] }, 3: { setItems: [301] }, 4: { setItems: [401] }, 5: { setItems: [501] } },
+        activityTypes: Object.fromEntries(Object.entries(T).map(([h, n]) => [h, { displayProperties: { name: n } }])),
+        ffGraph: ff,
+        activities: { a1: act('Control', 10, 101), a2: act('Fortress', 13, 101), a3: act('Exodus Crash', 11, 102), a4: act('Old Battleground', 11, 102),
+          a5: act('Red Rum', 10, 201), a6: act('Quickplay', 12, 301), a7: act('Skywatch', 12, 301),
+          a8: act('A', 11, 401), a9: act('B', 11, 401), a10: act('C', 11, 401), a11: act('D', 11, 401), a12: act('Gone', 11, 501) },
+      });
+      check('Armor: PvP shows just the playlist, strikes are named, PvP first', SA[1]?.s === 'Crucible · Iron Banner · Strikes: Exodus Crash', SA[1]?.s);
+      check('Armor: activities gone from the game are never named (Old Battleground)', !/Battleground/.test(SA[1]?.f || ''));
+      check('Armor: a set listed only in Crucible events still says Crucible (Disaster Corps)', SA[2]?.s === 'Crucible', SA[2]?.s);
+      check('Armor: Quickplay is not a name, the specific op is (Solo Ops: Skywatch)', SA[3]?.s === 'Solo Ops: Skywatch', SA[3]?.s);
+      check('Armor: more than 3 names become a count, full list kept', SA[4]?.s === 'Strikes (4)' && SA[4].f === 'Strikes: A, B, C, D', SA[4]?.s);
+      check('Armor: a set whose only listed strike is gone shows nothing', !SA[5]);
     }
     has('vault-verdict.js', 'const cls = man.loot ? classifyGroups(list, man.loot) : {};', 'Weapon pools take perks/source from the copy that drops now');
     has('vault-verdict.js', 'const key = Math.min(...perkVs.map((v) => v.h));', 'Pool entries keep the old key so existing farm watches still resolve');
@@ -412,6 +430,7 @@ async function fetchOk(url, ms) {
     has('vault-verdict.js', "startsWith('/weapon-sources.js')", 'Pages get the same activity matcher as the server tests');
     has('weapon-watch.html', "const HIDDEN_ST=new Set(['retired','fixed']);", 'Weapon Watch never offers retired / fixed-roll weapons to farm');
     has('weapon-watch.html', '(WATCH[h]&&WATCH[h].name&&POOLNAME[WATCH[h].name])', 'A watch saved under a stale hash still shows (by name)');
+    has('vault-verdict.html', '${bungieLine(s)}', 'Armor set rows show Bungie playlist names under the label');
     has('perk-finder.html', "const farmable=wp=>(wp.st!=='retired'&&wp.st!=='fixed')||OWNEDW.has(wp.n);", 'Perk Finder Farmable lists only weapons that can still drop');
   }
 
@@ -639,6 +658,15 @@ async function fetchOk(url, ms) {
         const lost = Object.values(watch).filter((c) => c && c.name && !names.has(c.name)).map((c) => c.name);
         check('Every watched weapon still has a pool entry by name', lost.length === 0, lost.join(', '));
       } catch (e) { bad('/api/weapon-pools reachable', String(e).slice(0, 80)); }
+      try {   // armor set labels + Bungie's playlist names (2026-12-13)
+        const ar = await (await fetchOk('http://127.0.0.1:8787/api/armor', 120000)).json();
+        const S = ar.sets || {}, ba = (n) => S[n]?.ba?.s || '';
+        const lum = Object.keys(S).find((n) => /^Luminopotent/.test(n));
+        if (lum) check('Luminopotent: label stays "Vanguard Ops", Bungie names Strikes + Solo Ops', S[lum].src === 'Vanguard Ops' && /Strikes/.test(ba(lum)) && /Solo Ops/.test(ba(lum)), ba(lum));
+        const raid = Object.entries(S).filter(([, s]) => s.ba && /raid|dungeon/i.test(s.src)).map(([n]) => n);
+        check('Raid / dungeon sets get no playlist line (their armor is not on reward lists)', raid.length === 0, raid.join(', '));
+        check('Every curated label is still shown (nothing replaced)', Object.values(S).every((s) => typeof s.src === 'string'));
+      } catch (e) { bad('/api/armor reachable', String(e).slice(0, 80)); }
       try {
         const a = await (await fetchOk('http://127.0.0.1:8787/api/auto', 10000)).json();
         const thr = (a.cfg && a.cfg.thr) || {};

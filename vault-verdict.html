@@ -67,6 +67,12 @@ details.panel[open] summary::after{content:" –"}
 .srow .sh{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
 .srow .snm{font-weight:600;font-size:13.5px}
 .srow .ssrc{color:var(--dim);font-size:10.5px}
+.srow .sba{color:var(--dim);font-size:10.5px;margin:2px 0 0;line-height:1.35}
+.srow .sba b{font-weight:600}
+.srow details.sba summary{cursor:pointer;font:inherit;color:inherit;text-transform:none;letter-spacing:normal;list-style:revert}
+.srow details.sba summary::after{content:" (tap for the list)";color:var(--dim)}
+.srow details.sba[open] summary::after{content:""}
+.srow details.sba .sbl{margin-top:2px}
 .perk{font-size:11.5px;color:var(--mut);margin:5px 0 0;line-height:1.4}
 .perk b{color:var(--ink)}
 .perk .pcx{color:var(--gold);font-size:10px;font-family:Bahnschrift,"Roboto Condensed",sans-serif;letter-spacing:.06em}
@@ -523,6 +529,16 @@ function render(){
   $('more').hidden=rows.length<=shown;
 }
 
+// Where Bungie's own reward lists put this set (2026-12-13, Diego: "yes, show bungie's playlist
+// names next to the armor labels"). Shown only when it adds something to the label above it.
+function bungieLine(s){
+  const ba=s&&s.ba; if(!ba||!ba.s) return '';
+  const k=x=>String(x||'').toLowerCase().replace(/^the /,'').replace(/[^a-z0-9]/g,'');
+  if(k(ba.s)===k(s.src)) return '';
+  // a count like "Strikes (25)" hides names — tap to see them all (hover text doesn't work on a phone)
+  if(/\(\d+\)/.test(ba.s)) return `<details class="sba"><summary><b>Bungie lists:</b> ${esc(ba.s)}</summary><div class="sbl">${esc(ba.f).replace(/\n/g,'<br>')}</div></details>`;
+  return `<p class="sba"><b>Bungie lists:</b> ${esc(ba.s)}</p>`;
+}
 function renderSets(){
   const counts={};
   ITEMS.forEach(i=>{ if(i.sb) counts[i.sb]=(counts[i.sb]||0)+1; });
@@ -531,6 +547,7 @@ function renderSets(){
     const s=SETS[nm], r=ratings[nm]||'und';
     return `<div class="srow">
       <div class="sh"><span class="snm">${nm} <span style="color:var(--dim);font-weight:400">· ${counts[nm]} pcs</span></span><span class="ssrc">${s.src}</span></div>
+      ${bungieLine(s)}
       <p class="perk"><span class="pcx">2-pc ${s.p2[0]}</span> — ${s.p2[1]}</p>
       <p class="perk"><span class="pcx">4-pc ${s.p4[0]}</span> — ${s.p4[1]}</p>
       <div class="seg" data-set="${nm}">

@@ -18,7 +18,7 @@ import path from 'node:path';
 import { exec } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { diagnose, fixText, FIX } from './dim-diagnose.js';
-import { relNum, isRandomRoll, buildLootIndex, classifyGroups } from './weapon-sources.js';
+import { relNum, isRandomRoll, buildLootIndex, classifyGroups, armorSetActs } from './weapon-sources.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(__dirname, '.env');
@@ -158,6 +158,19 @@ async function loadManifest(e) {
       fs.writeFileSync(cacheFile, JSON.stringify(MANIFEST));
       console.log(`Patched stat icons onto manifest cache.`);
     }
+    if (!MANIFEST.setActsDone) { // patch: Bungie's playlist names per armor set (2026-12-13; ~12 MB of tables)
+      try {
+        const paths = meta.jsonWorldComponentContentPaths.en;
+        const get = (n) => fetch(`https://www.bungie.net${paths[n]}`).then((r) => r.json());
+        const [setsRaw, actsRaw, actTypesRaw, ffRaw] = await Promise.all([get('DestinyEquipableItemSetDefinition'),
+          get('DestinyActivityDefinition'), get('DestinyActivityTypeDefinition'), get('DestinyFireteamFinderActivityGraphDefinition')]);
+        const sa = armorSetActs({ sets: setsRaw, activities: actsRaw, activityTypes: actTypesRaw, ffGraph: ffRaw });
+        for (const [h, v] of Object.entries(sa)) if (MANIFEST.sets[h]) MANIFEST.sets[h].ba = v;
+        MANIFEST.setActsDone = true;
+        fs.writeFileSync(cacheFile, JSON.stringify(MANIFEST));
+        console.log(`Patched Bungie playlist names onto ${Object.keys(sa).length} armor sets.`);
+      } catch (err) { console.warn('Armor set playlist names skipped:', err.message); }
+    }
     return MANIFEST;
   }
   console.log(`Downloading manifest ${version} (one-time, the item table is a few hundred MB)...`);
@@ -262,7 +275,12 @@ async function loadManifest(e) {
     loot = buildLootIndex({ items, collectibles: colRaw, nodes: nodesRaw, activities: actsRaw, activityTypes: actTypesRaw, ffGraph: ffRaw });
     console.log(`Loot index: ${Object.keys(loot.acts).length} activities, ${loot.playable.length} playable raids/dungeons.`);
   } catch (err) { console.warn('Loot index failed (weapon sources fall back to Bungie text):', err.message); }
-  MANIFEST = { version, items: slimItems, sets: slimSets, plugSets: slimPlugSets, statNames, statIcons, loot };
+  // Bungie's playlist names per armor set (shown next to the curated label) — weapon-sources.js
+  try {
+    const sa = armorSetActs({ sets: setsRaw, activities: actsRaw, activityTypes: actTypesRaw, ffGraph: ffRaw });
+    for (const [h, v] of Object.entries(sa)) if (slimSets[h]) slimSets[h].ba = v;
+  } catch (err) { console.warn('Armor set playlist names skipped:', err.message); }
+  MANIFEST = { version, items: slimItems, sets: slimSets, plugSets: slimPlugSets, statNames, statIcons, loot, setActsDone: true };
   fs.writeFileSync(cacheFile, JSON.stringify(MANIFEST));
   for (const f of fs.readdirSync(CACHE_DIR)) if (f !== path.basename(cacheFile)) fs.unlinkSync(path.join(CACHE_DIR, f));
   console.log(`Manifest slimmed + cached (${Object.keys(slimItems).length} defs, ${Object.keys(slimPlugSets).length} trait plug sets).`);
@@ -1035,7 +1053,9 @@ async function fetchArmor(e) {
     const sd = Object.values(man.sets).find((s) => s.n === i.sb);
     if (!sd) continue;
     const p2 = sd.perks.find((p) => p.count === 2), p4 = sd.perks.find((p) => p.count === 4);
-    setsOut[i.sb] = { src: curatedSrc(i.sb) || sd.src || '', p2: [p2?.n || '2-piece', p2?.d || ''], p4: [p4?.n || '4-piece', p4?.d || ''] };
+    // ba = where Bungie's reward lists put this set ({s: short line, f: full list}), shown
+    // next to the curated label when it says something different (2026-12-13).
+    setsOut[i.sb] = { src: curatedSrc(i.sb) || sd.src || '', ba: sd.ba || null, p2: [p2?.n || '2-piece', p2?.d || ''], p4: [p4?.n || '4-piece', p4?.d || ''] };
   }
   // Stand-in exotic sources (2026-12-13): every DIM loadout that wears an exotic armor piece.
   // DIM_LO_RAW is the last GOOD read, so a DIM blip keeps yesterday's list instead of emptying it.
