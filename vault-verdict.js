@@ -1897,6 +1897,106 @@ function applyReuseBias(champ, build, pool, sb, keptIds) {
   return champ;
 }
 
+// FEWEST PIECES solver (2026-12-14). Same inputs and same rules as championSet (exotic anchored in
+// its slot, 4pc = every open slot from the set, 2pc = at least two), but instead of the single
+// highest-scoring piece per slot it looks at every useful combination and returns, among those that
+// meet the GOAL, the one that needs the fewest pieces not already kept (isFree(id) = some other build
+// or a protected set keeps it).
+//   GOAL = reach the stat floor (deficit 0) when any combination can; otherwise get within `slack`
+//          points of the smallest deficit this vault can reach. deficit = total stat points short of
+//          the floor, summed over the build's stats that have a minimum.
+//   Ties: fewer new pieces › smaller deficit › higher prioritized score › tie order (sticky copies).
+// Why it is exact and still fast: only stats with a minimum change the deficit, so per slot a piece
+// is dropped when another piece is at least as good on every one of those stats AND costs no more
+// (kept beats new). On his vault that leaves ~2-6 pieces per slot, so 4 slots are a few hundred
+// combinations. A build with no minimum at all has no "good enough" line: it keeps the old
+// best-per-slot pick, nudged toward kept pieces (championSet + applyReuseBias).
+const KEEP_SLACK_DEFAULT = 10;
+function minPieceSolve(build, pool, sb, isFree, slack, goalOverride) {
+  sb = (sb && sb.name && sb.want) ? sb : null;
+  const K = STATKEYS.filter((k) => (build.min[k] || 0) > 0);
+  if (!K.length) {
+    const keptIds = new Set(pool.filter((p) => !p.x && isFree(p.id)).map((p) => p.id));
+    const c = applyReuseBias(championSet(build, pool, sb), build, pool, sb, keptIds);
+    const cost = Object.values(c.slots).filter((p) => p && !p.x && !isFree(p.id)).length;
+    return Object.assign(c, { best: c.deficit, goal: goalOverride ?? c.deficit, cost, feasible: goalOverride == null || c.deficit <= goalOverride });
+  }
+  const W = weightOf(build);
+  const exSlot = build.exotic?.slot || '';
+  const clsPool = pool.filter((i) => i.cls === build.cls && ARMOR_SLOTS.includes(i.slot));
+  const slots = {}; let exoticMissing = false;
+  const setGaps = [], lockedSetSlots = new Set();
+  // prune one slot's pieces: identical on the minimum stats → keep the best (free first, then
+  // score, then the sticky tie order the list already has); then drop dominated pieces
+  const prune = (list) => {
+    const groups = new Map();
+    for (const p of list) {
+      const free = isFree(p.id) ? 1 : 0;
+      const key = K.map((k) => p.s[k] || 0).join(',') + '|' + free;
+      const cur = groups.get(key);
+      if (!cur || pieceScoreB(p, W) > pieceScoreB(cur, W)) groups.set(key, p);
+    }
+    const g = [...groups.values()];
+    return g.filter((p) => !g.some((q) => q !== p
+      && K.every((k) => (q.s[k] || 0) >= (p.s[k] || 0))
+      && (isFree(q.id) || !isFree(p.id))
+      && (K.some((k) => (q.s[k] || 0) > (p.s[k] || 0)) || (isFree(q.id) && !isFree(p.id)))));
+  };
+  const open = [];   // non-exotic slots: {slot, cands}
+  let setSlotsAvail = 0;
+  for (const slot of ARMOR_SLOTS) {
+    if (slot === exSlot) {
+      const c = clsPool.filter((i) => i.slot === slot && i.x && (i.hash === build.exotic.hash || (build.exotic.n && i.n === build.exotic.n)));
+      if (!c.length) exoticMissing = true;
+      slots[slot] = c.slice().sort((a, b) => pieceScoreB(b, W) - pieceScoreB(a, W))[0] || null;
+      continue;
+    }
+    const legal = clsPool.filter((i) => i.slot === slot && !i.x);
+    const inSet = sb ? legal.filter((i) => i.sb === sb.name) : [];
+    let cands;
+    if (sb && sb.want === 4) {
+      if (inSet.length) { cands = prune(inSet); lockedSetSlots.add(slot); } else { cands = prune(legal); setGaps.push(slot); }
+    } else if (sb && sb.want === 2) {
+      if (inSet.length) setSlotsAvail++;
+      const a = prune(legal), b = prune(inSet);
+      cands = [...a, ...b.filter((p) => !a.includes(p))];
+    } else cands = prune(legal);
+    open.push({ slot, cands: cands.length ? cands : [null] });
+  }
+  const needSet = sb && sb.want === 2 ? Math.min(2, setSlotsAvail) : 0;
+  if (sb && sb.want === 2 && setSlotsAvail < 2) setGaps.push(`only ${setSlotsAvail} ${sb.name} piece${setSlotsAvail === 1 ? '' : 's'} owned`);
+  const ex = Object.values(slots)[0] || null;
+  const base = {}; for (const k of K) base[k] = ex ? (ex.s[k] || 0) : 0;
+  // walk every combination; keep the leaves (deficit, cost, picks) — a few hundred at most
+  const leaves = [];
+  const pick = new Array(open.length);
+  const walk = (ix, tot, cost, setN) => {
+    if (ix === open.length) {
+      if (setN < needSet) return;
+      let def = 0; for (const k of K) def += Math.max(0, (build.min[k] || 0) - tot[k]);
+      leaves.push({ def, cost, picks: pick.slice() });
+      return;
+    }
+    for (const p of open[ix].cands) {
+      pick[ix] = p;
+      const t2 = p ? Object.fromEntries(K.map((k) => [k, tot[k] + (p.s[k] || 0)])) : tot;
+      walk(ix + 1, t2, cost + (p && !isFree(p.id) ? 1 : 0), setN + (p && sb && p.sb === sb.name ? 1 : 0));
+    }
+  };
+  walk(0, base, 0, 0);
+  const best = leaves.length ? Math.min(...leaves.map((l) => l.def)) : 0;
+  const goal = goalOverride != null ? goalOverride : (best === 0 ? 0 : best + slack);
+  const scoreOf = (l) => { const T = setTotals([...l.picks, ex]); return cappedScore(T, build, W); };
+  const ok = leaves.filter((l) => l.def <= goal);
+  ok.sort((a, b) => a.cost - b.cost || a.def - b.def || scoreOf(b) - scoreOf(a));
+  const win = ok[0] || { picks: open.map(() => null), cost: 0, def: 0 };
+  open.forEach((o, ix) => { slots[o.slot] = win.picks[ix]; });
+  if (sb && sb.want === 2) for (const o of open) if (slots[o.slot] && slots[o.slot].sb === sb.name) lockedSetSlots.add(o.slot);
+  const T = setTotals(Object.values(slots));
+  return { slots, T, W, score: cappedScore(T, build, W), deficit: minDeficit(T, build), best, goal, cost: win.cost,
+    feasible: ok.length > 0, exoticMissing, setGaps, lockedSetSlots, sb };
+}
+
 function isUpgrade(build, champ, cand) {
   const slot = cand.slot;
   if (!ARMOR_SLOTS.includes(slot) || cand.cls !== build.cls) return null;
@@ -1991,16 +2091,50 @@ const ARMOR_RATINGS_FILE = process.env.VV_RATINGS_FILE || path.join(__dirname, '
 const RATING_VALUES = ['4pc', '2pc', 'dontcare', 'und'];
 // 'ignore' used to be read by the engine as "leave alone" — exactly what Undecided does — so it
 // migrates to 'und' (verdicts unchanged). "Don't care" is a NEW, deliberate choice.
+// PER CLASS (2026-12-14, Diego: "I cannot select a 4 piece set for the titan and the same set be
+// ignore in the warlock"). A set's value is a plain string when all three classes agree (every file
+// written before today, and what an "All classes" click writes) or {Warlock, Hunter, Titan} when they
+// differ. A class missing from the object = 'und'. Same shape for protect: true | {cls: true}.
+const ARMOR_CLASSES = ['Warlock', 'Hunter', 'Titan'];
+const cleanRatingVal = (v) => { const x = v === 'ignore' ? 'und' : v; return RATING_VALUES.includes(x) ? x : null; };
 const cleanRatings = (r) => {
   const out = {};
   for (const [k, v] of Object.entries(r || {})) {
     if (typeof k !== 'string' || !k) continue;
-    const val = v === 'ignore' ? 'und' : v;
-    if (RATING_VALUES.includes(val)) out[k] = val;
+    if (v && typeof v === 'object') {
+      const per = ARMOR_CLASSES.map((c) => cleanRatingVal(v[c]) || 'und');
+      out[k] = per.every((x) => x === per[0]) ? per[0] : Object.fromEntries(ARMOR_CLASSES.map((c, i) => [c, per[i]]));
+      continue;
+    }
+    const val = cleanRatingVal(v);
+    if (val) out[k] = val;
   }
   return out;
 };
-const cleanProtect = (p) => Object.fromEntries(Object.entries(p || {}).filter(([k, v]) => k && v === true));
+const cleanProtect = (p) => {
+  const out = {};
+  for (const [k, v] of Object.entries(p || {})) {
+    if (!k) continue;
+    if (v === true) { out[k] = true; continue; }
+    if (v && typeof v === 'object') {
+      const on = ARMOR_CLASSES.filter((c) => v[c] === true);
+      if (on.length === ARMOR_CLASSES.length) out[k] = true;
+      else if (on.length) out[k] = Object.fromEntries(on.map((c) => [c, true]));
+    }
+  }
+  return out;
+};
+// readers — tolerate both shapes everywhere
+const ratingFor = (ratings, set, cls) => { const v = (ratings || {})[set]; return !v ? 'und' : typeof v === 'string' ? v : (v[cls] || 'und'); };
+const protectFor = (protect, set, cls) => { const v = (protect || {})[set]; return v === true || !!(v && v[cls] === true); };
+const isMixed = (v) => !!v && typeof v === 'object';
+// one class (or all three when cls is falsy) changed, re-collapsed to a string when they agree again
+function withClassValue(cur, cls, val, none) {
+  if (!ARMOR_CLASSES.includes(cls)) return val;
+  const per = Object.fromEntries(ARMOR_CLASSES.map((c) => [c, cur === undefined ? none : (typeof cur === 'object' ? (cur[c] ?? none) : cur)]));
+  per[cls] = val;
+  return per;
+}
 function readRatingsFile(f) {
   try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); return j && typeof j.ratings === 'object' ? j : null; } catch { return null; }
 }
@@ -2134,13 +2268,24 @@ function armorDeclutter(items, ratings, protect) {
   const floorUnstarred = Math.max(0, Math.min(400, Math.round(+cfg.thr.statFloorUnstarred || AUTO_DEFAULTS.thr.statFloorUnstarred)));
   const exotics = loadExotics();
   const watched = loadBuilds().filter((b) => b.watch && !b.draft && b.exotic && (b.exotic.hash || b.exotic.n));
-  const ratedSets = Object.entries(ratings || {})
-    .filter(([, r]) => r === '4pc' || r === '2pc')
-    .map(([name, r]) => ({ name, want: r === '4pc' ? 4 : 2 }));
-  // "Don't care" (2026-12-13): the bonus doesn't matter — never a set a build aims for, but its
-  // pieces ARE judged, so one no build picks for its stats becomes junk (usual safety nets apply).
-  const dontCare = new Set(Object.entries(ratings || {}).filter(([, r]) => r === 'dontcare').map(([n]) => n));
-  const protectedSets = Object.keys(protect || Object.fromEntries(DEFAULT_PROTECTED_SETS.map((s) => [s, true])));
+  // PER CLASS since 2026-12-14 — a set can be 4pc on Titan and Don't care on Warlock.
+  const ratedByCls = {}, dontCareByCls = {};
+  for (const cls of ARMOR_CLASSES) {
+    ratedByCls[cls] = Object.keys(ratings || {}).map((name) => ({ name, r: ratingFor(ratings, name, cls) }))
+      .filter((x) => x.r === '4pc' || x.r === '2pc').map((x) => ({ name: x.name, want: x.r === '4pc' ? 4 : 2 }));
+    // "Don't care" (2026-12-13): the bonus doesn't matter — never a set a build aims for, but its
+    // pieces ARE judged, so one no build picks for its stats becomes junk (usual safety nets apply).
+    dontCareByCls[cls] = new Set(Object.keys(ratings || {}).filter((name) => ratingFor(ratings, name, cls) === 'dontcare'));
+  }
+  const ratedFor = (cls) => ratedByCls[cls] || [];
+  const isDontCare = (set, cls) => !!(dontCareByCls[cls] && dontCareByCls[cls].has(set));
+  const ratedSets = [...new Map(ARMOR_CLASSES.flatMap((c) => ratedByCls[c]).map((s) => [s.name, s])).values()];   // union, for the summary
+  const dontCare = new Set(ARMOR_CLASSES.flatMap((c) => [...dontCareByCls[c]]));
+  const protectMap = protect || Object.fromEntries(DEFAULT_PROTECTED_SETS.map((s) => [s, true]));
+  const protectedSets = Object.keys(protectMap);
+  // engine knobs (2026-12-14, fewest pieces): see minPieceSolve()
+  const slackRaw = cfg.thr.keepSlack;
+  const slack = Math.max(0, Math.min(100, Math.round(slackRaw !== '' && slackRaw != null && Number.isFinite(+slackRaw) ? +slackRaw : KEEP_SLACK_DEFAULT)));
 
   const verdicts = {};   // instanceId -> {v, why}
   // extra = {vs, mine, theirs} when a piece lost a head-to-head — read by the Armor Review page
@@ -2218,6 +2363,7 @@ function armorDeclutter(items, ratings, protect) {
     return !ok || !elems || [...elems].some((el) => ok.includes(el));
   };
   const report = [];
+  const jobs = [], solvedEntries = [];   // every exotic × set target, solved together after the loop
   let usingWatched = 0;
 
   // Diego 2026-08-15, asked what "prioritized" should mean: *"favorites are set at the floor, the
@@ -2345,66 +2491,129 @@ function armorDeclutter(items, ratings, protect) {
 
     const variants = [];
     for (const { build, watched: isW } of targets) {
-      // ---- step 3: candidate sets (never competing) ----
+      // ---- step 3: candidate sets (never competing) — the sets rated for THIS class ----
       const sets = setBonusList(build);
       const elems = elemsFor(build, name, working.hash);
-      const fitRated = ratedSets.filter((sb) => setFits(sb, elems));
+      const fitRated = ratedFor(cls).filter((sb) => setFits(sb, elems));
       const cands = sets.length ? sets : (fitRated.length ? fitRated : [null]);
-      for (const sb of cands) {
-        // ---- step 4: solve, championSet unchanged ----
-        // A ★ favourite is offered the whole vault, then applyReuseBias() nudges it toward pieces an
-        // earlier exotic already kept wherever that costs nothing. A non-★ exotic is offered ONLY the
-        // already-kept pieces, and reaches for the wider vault just when that cannot meet its floor.
-        let champ;
-        if (starred) {
-          champ = applyReuseBias(championSet(build, pool, sb), build, pool, sb, keptIds);
-        } else {
-          const keptPool = pool.filter((p) => p.x || keptIds.has(p.id));
-          champ = championSet(build, keptPool, sb);
-          if (champ.deficit > 0) {
-            const wide = championSet(build, pool, sb);
-            // only claim vault space for a new piece if reaching wider actually closes the gap
-            if (wide.deficit < champ.deficit) { champ = wide; champ.wentWide = true; } else champ.reused = true;
-          } else champ.reused = true;
-        }
-        const picks = [];
-        for (const slot of ARMOR_SLOTS) {
-          const p = champ.slots[slot];
-          if (!p) { picks.push({ slot, piece: null }); continue; }
-          picks.push({ slot, piece: { id: p.id, n: p.n, s: p.s, t: p.t, sb: p.sb, x: p.x, tot: p.tot, a: p.a, ter: p.ter } });
-          if (!keeps.has(p.id)) keeps.set(p.id, []);
-          if (!p.x) keptIds.add(p.id);          // later exotics prefer this piece over a fresh one
-          // gap = championSet had to reach OUTSIDE the target set to fill this slot (it owns no
-          // piece there). Tracked so the keep reason doesn't claim a Wildwood helmet is the
-          // "best CODA helmet" — it's the stand-in for CODA's missing one.
-          keeps.get(p.id).push({ exotic: standin ? `${name} (stand-in)` : name, standin: !!standin, set: sb ? sb.name : '', slot, gap: !!(sb && !p.x && p.sb !== sb.name) });
-          if (!p.x && p.sb) {
-            const wk = `${cls}|${slot}|${p.sb}`;
-            if (!winners.has(wk)) winners.set(wk, []);
-            if (!winners.get(wk).some((w) => w.name === name)) winners.get(wk).push({ piece: p, W: champ.W, name, label: `${name}${sb ? ' · ' + sb.name : ''}` });
-          }
-        }
-        variants.push({
-          setName: sb ? sb.name : '', want: sb ? sb.want : 0, buildName: build.name, watched: isW,
-          totals: champ.T, deficit: champ.deficit, reachedFloor: champ.deficit === 0,
-          min: build.min, prio: build.prio,
-          exoticMissing: champ.exoticMissing, setGaps: champ.setGaps || [], picks,
-          reused: !!champ.reused, wentWide: !!champ.wentWide,
-        });
-      }
+      for (const sb of cands) jobs.push({ cls, name, standin, starred, build, isW, sb, pool, variants });
     }
-    report.push({
+    const entry = {
       name, cls, slot: working.slot, copies: copies.length, favs, floor, fav: !!ex.fav, standin: !!standin,
       floorSource: ex.floor != null ? 'exotic' : 'global',
       starred, floorKind: starred ? 'starred' : 'unstarred',
-      reusedOnly: variants.length > 0 && variants.every((v) => v.reused),
-      wentWide: variants.some((v) => v.wentWide),
       workingId: working.id, favScore: favScoreOf(working, favs),
       favStats: Object.fromEntries(favs.map((k) => [k, working.s[k] || 0])),
       usingWatchedBuild: myBuilds.length > 0, buildNames: myBuilds.map((b) => b.name),
-      bestDeficit: variants.length ? Math.min(...variants.map((v) => v.deficit)) : null,
       variants,
+    };
+    report.push(entry); solvedEntries.push(entry);
+  }
+
+  // ---- step 4 (2026-12-14): FEWEST PIECES, not the maximum per build ----
+  // Diego: "make sure that the tool will always try to minimize the number of armor pieces, as long
+  // as there's enough pieces to make good builds ... if I need to keep 20 pieces of the Atheon
+  // Memory set so I can have good builds (more than 150 stats in the selected attributes), it's ok,
+  // as long as I'm keeping the minimum needed."
+  // Every exotic × set target ("job") gets a GOAL: reach its stat floor; when the floor can't be
+  // reached with what he owns (true for almost every 150/150 build on drop stats), get within
+  // `slack` points of the best this vault can do. Among all the combinations that meet the goal, a
+  // job takes the one that needs the FEWEST pieces nobody else already keeps. Then every job is
+  // re-solved against what the OTHERS keep, until nothing changes — so the order jobs run in can't
+  // leave an extra piece behind. ★ exotics still go first and still aim at the higher floor.
+  // Pieces of a protected ("keep a full set") set that will be kept anyway count as free.
+  const protFree = new Set();
+  for (const setName of protectedSets) {
+    const groups = new Map();
+    for (const it of live) {
+      if (it.x || it.sb !== setName || verdicts[it.id] || !protectFor(protectMap, setName, it.cls)) continue;
+      const k = `${it.cls}|${it.slot}|${it.a || '—'}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(it);
+    }
+    for (const [, pieces] of groups) protFree.add(pieces.slice().sort((a, b) => b.t - a.t || b.tot - a.tot || tieOrder(a, b))[0].id);
+  }
+  const ref = new Map();   // piece id -> how many jobs use it
+  const bump = (ids, d) => { for (const id of ids) { const n = (ref.get(id) || 0) + d; if (n > 0) ref.set(id, n); else ref.delete(id); } };
+  const isFree = (id) => ref.has(id) || protFree.has(id);
+  const idsOf = (champ) => Object.values(champ.slots).filter((p) => p && !p.x).map((p) => p.id);
+  let passes = 0;
+  for (; passes < 6; passes++) {
+    let changed = 0;
+    for (const j of jobs) {
+      if (j.champ) bump(j.ids, -1);
+      const champ = minPieceSolve(j.build, j.pool, j.sb, isFree, slack);
+      const ids = idsOf(champ);
+      if (!j.ids || ids.join() !== j.ids.join()) changed++;
+      j.champ = champ; j.ids = ids; bump(ids, +1);
+    }
+    if (!changed) break;
+  }
+  // DROP PASS. The loop above can stall: two builds each keep a piece only because the other one
+  // uses it. So try to do without each build-kept piece, least "sticky" first (not in a loadout,
+  // not tagged, not locked): it goes only if EVERY build using it still meets its own goal with
+  // pieces that stay kept anyway — no new piece, no build worse than its goal. A protected set's
+  // representative is skipped (it stays kept whatever happens, so dropping it saves nothing).
+  const order = new Map(live.map((it, ix) => [it.id, ix]));
+  let dropped = 0;
+  for (const id of [...ref.keys()].sort((a, b) => (order.get(b) ?? 0) - (order.get(a) ?? 0))) {
+    if (!ref.has(id)) continue;
+    if (protFree.has(id)) {
+      // the protected set's representative stays kept anyway — dropping it from the builds saves a
+      // piece only when another build-kept piece already covers its class/slot/archetype
+      const it = live[order.get(id)];
+      const covered = [...ref.keys()].some((x) => x !== id && (() => { const o = live[order.get(x)]; return o && o.sb === it.sb && o.cls === it.cls && o.slot === it.slot && (o.a || '—') === (it.a || '—'); })());
+      if (!covered) continue;
+    }
+    const users = jobs.filter((j) => j.ids.includes(id));
+    const freeNoX = (x) => x !== id && (ref.has(x) || (protFree.has(x) && x !== id));
+    const trials = [];
+    let ok = true;
+    for (const j of users) {
+      const t = minPieceSolve(j.build, j.pool.filter((p) => p.id !== id), j.sb, freeNoX, slack, j.champ.goal);
+      if (!t.feasible || t.cost > 0 || t.deficit > j.champ.goal) { ok = false; break; }
+      trials.push([j, t]);
+    }
+    if (!ok) continue;
+    for (const [j, t] of trials) {
+      bump(j.ids, -1);
+      t.best = j.champ.best;   // the vault's real best (with the piece) — the goal came from it
+      j.champ = t; j.ids = idsOf(t); bump(j.ids, +1);
+    }
+    dropped++;
+  }
+  for (const j of jobs) {
+    const { cls, name, standin, build, isW, sb, champ } = j;
+    const picks = [];
+    for (const slot of ARMOR_SLOTS) {
+      const p = champ.slots[slot];
+      if (!p) { picks.push({ slot, piece: null }); continue; }
+      picks.push({ slot, piece: { id: p.id, n: p.n, s: p.s, t: p.t, sb: p.sb, x: p.x, tot: p.tot, a: p.a, ter: p.ter } });
+      if (!keeps.has(p.id)) keeps.set(p.id, []);
+      if (!p.x) keptIds.add(p.id);
+      // gap = the solver had to reach OUTSIDE the target set to fill this slot (he owns no piece
+      // there). Tracked so the keep reason doesn't claim a Wildwood helmet is the "best CODA
+      // helmet" — it's the stand-in for CODA's missing one.
+      keeps.get(p.id).push({ exotic: standin ? `${name} (stand-in)` : name, standin: !!standin, set: sb ? sb.name : '', slot, gap: !!(sb && !p.x && p.sb !== sb.name) });
+      if (!p.x && p.sb) {
+        const wk = `${cls}|${slot}|${p.sb}`;
+        if (!winners.has(wk)) winners.set(wk, []);
+        if (!winners.get(wk).some((w) => w.name === name)) winners.get(wk).push({ piece: p, W: champ.W, name, label: `${name}${sb ? ' · ' + sb.name : ''}` });
+      }
+    }
+    j.variants.push({
+      setName: sb ? sb.name : '', want: sb ? sb.want : 0, buildName: build.name, watched: isW,
+      totals: champ.T, deficit: champ.deficit, reachedFloor: champ.deficit === 0,
+      bestDeficit: champ.best, goal: champ.goal, newPieces: champ.cost,
+      min: build.min, prio: build.prio,
+      exoticMissing: champ.exoticMissing, setGaps: champ.setGaps || [], picks,
+      reused: champ.cost === 0, wentWide: champ.cost > 0 && !j.starred,
     });
+  }
+  for (const e of solvedEntries) {
+    e.reusedOnly = e.variants.length > 0 && e.variants.every((v) => v.reused);
+    e.wentWide = e.variants.some((v) => v.wentWide);
+    e.bestDeficit = e.variants.length ? Math.min(...e.variants.map((v) => v.deficit)) : null;
   }
 
   // ---- rule 2 (2026-11-27): protected full sets, one per class ----
@@ -2420,7 +2629,7 @@ function armorDeclutter(items, ratings, protect) {
   for (const setName of protectedSets) {
     const bySlot = new Map();   // cls|slot|archetype -> pieces
     for (const it of live) {
-      if (it.x || it.sb !== setName || verdicts[it.id]) continue;
+      if (it.x || it.sb !== setName || verdicts[it.id] || !protectFor(protectMap, setName, it.cls)) continue;   // ticked for THIS class
       const k = `${it.cls}|${it.slot}|${it.a || '—'}`;
       if (!bySlot.has(k)) bySlot.set(k, []);
       bySlot.get(k).push(it);
@@ -2441,7 +2650,9 @@ function armorDeclutter(items, ratings, protect) {
   // for a class there is no decision to make, so that class is left out of scope entirely.
   // (with favorites in play this is "classes that have a ★ favorite exotic")
   const solvedClasses = new Set(report.filter((r) => !r.untuned && r.variants.length).map((r) => r.cls));
-  const inScope = new Set([...ratedSets.map((s) => s.name), ...dontCare, ...watched.flatMap((b) => setBonusList(b).map((s) => s.name))]);
+  // per class (2026-12-14): a set rated or Don't-care on Titan is in scope for Titan pieces only
+  const watchedSets = new Set(watched.flatMap((b) => setBonusList(b).map((s) => `${b.cls}|${s.name}`)));
+  const inScopeFor = (set, cls) => ratedFor(cls).some((s) => s.name === set) || isDontCare(set, cls) || watchedSets.has(`${cls}|${set}`);
   const lastOfSlot = {};   // cls|slot -> count, for the never-junk-your-last-copy net
   for (const it of live) if (!it.x) lastOfSlot[`${it.cls}|${it.slot}`] = (lastOfSlot[`${it.cls}|${it.slot}`] || 0) + 1;
 
@@ -2487,8 +2698,8 @@ function armorDeclutter(items, ratings, protect) {
         : `No ${it.cls} exotic has favorite stats set — nothing to judge this piece against. Tune a ${it.cls} exotic above to bring this class into the engine.`);
       continue;
     }
-    if (!it.sb || !inScope.has(it.sb)) {
-      say(it.id, 'oos', it.sb ? `${it.sb} isn't rated 4pc/2pc and no watched build targets it — out of this engine's scope.` : 'No set bonus — out of this engine\'s scope.');
+    if (!it.sb || !inScopeFor(it.sb, it.cls)) {
+      say(it.id, 'oos', it.sb ? `${it.sb} isn't rated 4pc/2pc/Don't care for ${it.cls} and no watched build targets it — out of this engine's scope.` : 'No set bonus — out of this engine\'s scope.');
       continue;
     }
     const ws = winners.get(`${it.cls}|${it.slot}|${it.sb}`);
@@ -2506,7 +2717,7 @@ function armorDeclutter(items, ratings, protect) {
       why = why[0].toUpperCase() + why.slice(1);
       extra = { vs: c.w.piece.id, mine: c.mine, theirs: c.theirs };
     } else {
-      why = dontCare.has(it.sb)
+      why = isDontCare(it.sb, it.cls)
         ? `You don't care about the ${it.sb} bonus, and no build uses this ${it.slot} for its stats.`
         : anyStarred
         ? `Unneeded duplicate — no exotic's build wants a ${it.sb} ${it.slot}, starred or not.`
@@ -2570,6 +2781,8 @@ function armorDeclutter(items, ratings, protect) {
     unstarredReusedOnly: report.filter((r) => r.reusedOnly && r.starred === false).length,
     exoticCount: report.length, tunedCount: report.filter((r) => !r.untuned).length, usingWatched,
     ratedSets: ratedSets.map((s) => s.name), dontCareSets: [...dontCare], protectedSets, verdicts, exotics: report, perClass,
+    ratedByClass: Object.fromEntries(ARMOR_CLASSES.map((c) => [c, ratedFor(c).map((x) => `${x.name} (${x.want}pc)`)])),
+    minimize: { slack, jobs: jobs.length, passes: passes + 1, dropped, buildPieces: [...ref.keys()].length, protectedFree: protFree.size },
     undecidedClasses: ['Warlock', 'Hunter', 'Titan'].filter(undecided), standIns: standInReport, setCounts,
   };
 }
@@ -2876,7 +3089,7 @@ const AUTO_DEFAULTS = {
   // statFloorUnstarred = the floor a NON-starred exotic builds to (Diego 2026-08-27: "for non
   // starred exotics the floor is between 100-120 for the desired stats"). Starred exotics aim at
   // statFloor; everything else aims lower and reuses what the starred builds already kept.
-  thr: { unwatchedJunk: 60, keep: 80, fav: 90, watchedJunk: 75, comboFloor: 80, statFloor: 150, statFloorUnstarred: 110 },
+  thr: { unwatchedJunk: 60, keep: 80, fav: 90, watchedJunk: 75, comboFloor: 80, statFloor: 150, statFloorUnstarred: 110, keepSlack: 10 },
 };
 function loadAuto() {
   const f = loadJson(AUTO_FILE); const o = (f && typeof f === 'object' && !Array.isArray(f)) ? f : {};
@@ -3172,13 +3385,21 @@ async function main() {
           s = saveArmorRatings({ ...s, browserSettled: true }); return json({ ok: true, exists: true, ...s });
         }
         if (typeof b.set === 'string' && b.set) {
+          // b.cls = one class (2026-12-14); no cls = all three classes. A page opened before the
+          // per-class update sends no cls — refused when the set is split per class, so a stale tab
+          // can never silently flatten his Titan/Warlock choices into one.
+          const cls = ARMOR_CLASSES.includes(b.cls) ? b.cls : '';
+          if (b.cls && !cls) return json({ ok: false, error: 'unknown class' });
+          if (!cls && b.v !== 2 && (isMixed(s.ratings[b.set]) || isMixed(s.protect[b.set])))
+            return json({ ok: false, error: 'this set is chosen per class now — reload the page (Ctrl+F5) and click again' });
           if ('rating' in b) {
             if (!RATING_VALUES.includes(b.rating)) return json({ ok: false, error: 'unknown rating' });
-            s.ratings = { ...s.ratings, [b.set]: b.rating };
+            s.ratings = { ...s.ratings, [b.set]: withClassValue(s.ratings[b.set], cls, b.rating, 'und') };
           }
           if ('protect' in b) {
             const p = { ...s.protect };
-            if (b.protect === true) p[b.set] = true; else delete p[b.set];
+            const next = withClassValue(p[b.set] === true ? true : (p[b.set] || undefined), cls, b.protect === true, false);
+            if (next === true || (next && typeof next === 'object')) p[b.set] = next; else delete p[b.set];
             s.protect = p;
           }
           s = saveArmorRatings(s);

@@ -98,7 +98,13 @@ td b{color:var(--ink)}
     <div class="row">
       <label class="f">Stat floor — ★ favorite exotics<input id="thStatFloor" type="number" min="0" max="400"></label>
       <label class="f">Stat floor — other exotics<input id="thStatFloorUn" type="number" min="0" max="400"></label>
+      <label class="f">Close-enough points<input id="thKeepSlack" type="number" min="0" max="100"></label>
     </div>
+    <p class="help"><b>Close-enough points</b> (default 10): when a build can't reach its floor with the armor
+      you own, the engine accepts any combination within this many stat points of the best one your vault can
+      make, and picks the combination that needs the <b>fewest extra pieces</b>. 0 = always the very best
+      build (keeps more pieces); 20 = a little looser (keeps fewer). It never applies when the floor can be
+      reached: then the floor itself is "good enough".</p>
     <p class="help">The armor declutter engine aims each build at <b>"good enough", not "maximum"</b>.
       This is the number a build's top stats are trying to reach — a spare piece has to move a build
       <i>toward</i> its floor to earn a vault slot. For exotics you've marked a <b>watched</b> build for in
@@ -192,6 +198,7 @@ function fillForm(){
   $('thUnwatched').value=t.unwatchedJunk; $('thCombo').value=t.comboFloor??80;
   $('thStatFloor').value=t.statFloor??150;
   $('thStatFloorUn').value=t.statFloorUnstarred??110;
+  $('thKeepSlack').value=t.keepSlack??10;
   $('junkStage').value=CFG.junkStage; $('armorStage').checked=CFG.armorStage!==false; $('maxJunk').value=CFG.maxJunkPerRun; $('maxMoves').value=CFG.maxMovesPerRun;
   $('orbitSeconds').value=CFG.orbitSeconds??60; $('activitySeconds').value=CFG.activitySeconds??15; $('idleSeconds').value=CFG.idleSeconds??120;
   if(CFG.stageCid!=null) $('stageCid').value=String(CFG.stageCid);
@@ -246,7 +253,8 @@ $('saveBtn').onclick=async()=>{
     stageCid:$('stageCid').value||null,
     thr:{ unwatchedJunk:+$('thUnwatched').value, watchedJunk:+$('thWatched').value,
           keep:+$('thKeep').value, fav:+$('thFav').value, comboFloor:+$('thCombo').value,
-          statFloor:+$('thStatFloor').value, statFloorUnstarred:+$('thStatFloorUn').value },
+          statFloor:+$('thStatFloor').value, statFloorUnstarred:+$('thStatFloorUn').value,
+          keepSlack:Math.max(0,Math.min(100,Math.round(+$('thKeepSlack').value||0))) },
   });
   $('saveBtn').textContent='Saved ✓'; setTimeout(()=>$('saveBtn').textContent='Save all Auto-Manager settings',1400);
 };

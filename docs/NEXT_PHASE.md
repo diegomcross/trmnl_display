@@ -4,6 +4,58 @@
 > "What works now" and delete it here. Older dated entries live in
 > `docs/NEXT_PHASE_HISTORY.md` — history, not instructions.
 
+## Where we are (2026-12-14 — per-class set choices + fewest pieces BUILT, live, awaiting Diego's read of the numbers)
+
+Both of his asks are live (servers rebooted, 352 / 0 guardrails, page checked at desktop + 375 px, 0 console errors,
+no write to his files): set ratings + "Keep a full set" per class (DIEGO_RULES §11), and the engine now keeps the
+**fewest pieces that still meet every build's goal** (`minPieceSolve()` + drop pass in `armorDeclutter()`).
+
+### How "minimum" is decided (the reasoning he asked to see)
+1. A **build** = one exotic × one set rated for that exotic's class (or a watched / stand-in build).
+2. Its **goal**: reach its stat floor (★ 150, others 110, on the favorite stats). If no combination of owned pieces
+   can, the goal is "within **close-enough points** (default 10) of the best combination this vault can make".
+3. Among every combination that meets the goal, the build takes the one needing the **fewest pieces nobody else
+   keeps** (pieces a protected set keeps anyway count as free). Ties: smaller shortfall, then higher stats, then the
+   sticky copy (in a loadout / tagged / locked).
+4. All builds are re-solved against each other until nothing changes, then a **drop pass** tries to do without
+   each kept piece — it goes only if every build using it still meets its goal with pieces that stay kept anyway.
+5. Proof (scratch harness, his real vault): 1,153 builds, **0** above their goal, **0** kept pieces removable.
+   vs the old engine: 228 of 741 Warlock builds got BETTER stats, 9 got worse by ≤ 5 points, none beyond the goal.
+
+### Numbers on his vault (Warlock legendaries kept; offline harness, same engine)
+| Scenario | Kept |
+|---|---|
+| Old engine (max per build) | 298 |
+| New, close-enough 0 / 10 / 20 | 288 / 280 / 270 |
+| New, no "Keep a full set" ticks, close-enough 10 / 20 | 232 / 205 |
+| New, "full set" only on the original 3 sets | 247 |
+| New, only ★ exotics building, no ticks | 166 |
+Live after reboot (incl. exotics): Warlock 313 kept (was 331), Titan 63 (71), Hunter 104 (108).
+**What drives the count is the requirements, not the solver:** 22 sets rated 4-piece for Warlock × every exotic, the
+"Keep a full set" box on 21 sets (it keeps one piece per ARCHETYPE per slot), and the 27 non-★ tuned exotics
+(≈ 70 pieces nobody ★ needs). 150 in BOTH favorite stats is impossible on drop stats (max 30 + 25 per piece), so ★
+builds never reach the floor and always aim at "close to the best".
+
+### Edge cases (decided 2026-12-14, each covered by a guardrail or the harness run)
+| Case | Decision |
+|---|---|
+| Old armor-ratings.json (strings) | Read as "same on every class" — verdicts unchanged until he splits a set. |
+| All three classes set the same again | Stored back as one string. |
+| "All classes" click on a split set | Confirm box spells out the per-class values first; never silent. |
+| Old page open in another tab (no class in the click) | Server refuses for split sets: "reload the page". |
+| Import / export | Carries the per-class form; Import still confirms. |
+| "Keep a full set" ticked on some classes only | Protects only those classes; row shows "(now: Hunter, Titan)". |
+| Set Don't care on Warlock, 4pc on Titan | Warlock pieces judged on stats only (junk unless a build uses them; DIM loadout / favorite / last-in-slot → review); Titan unchanged. Verified: Atheon Warlock 31 keep → 1. |
+| Build with no stat minimum | Keeps the old best-per-slot pick, nudged to kept pieces (no "good enough" line exists). |
+| Floor reachable | Floor itself is "good enough"; close-enough doesn't apply. |
+| Identical twins | The sticky copy (loadout / tag / lock / upgraded / id) is kept, so it never flip-flops. |
+| Titan / Hunter still have no ★ exotic | Unchanged: stand-ins only keep, nothing junked there. His Titan tuning (favs) is used by the stand-ins. |
+
+### Open for Diego
+1. Pick the close-enough number (default 10) — or leave it.
+2. ~~"Keep a full set" on 21 sets~~ — DECIDED 2026-12-14, Diego: *"Continue keeping a full set."* Leave all 21 ticked.
+3. Star a Titan exotic when he wants Titan judged (today Titan only keeps).
+
 ## Where we are (2026-12-13, night — Bungie playlist names on armor sets BUILT)
 
 Diego said yes to the armor offer: set rows now show a grey "Bungie lists: …" line under his curated label

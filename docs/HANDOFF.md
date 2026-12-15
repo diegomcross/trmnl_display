@@ -1358,6 +1358,20 @@ Core priorities, in his words:
 
 ---
 
+### Per-class set choices + fewest pieces (2026-12-14)
+- `armor-ratings.json` values: string (all classes) or `{Warlock,Hunter,Titan}`; `protect` = `true` or `{cls:true}`.
+  Helpers `ratingFor / protectFor / withClassValue / cleanRatings / cleanProtect` in vault-verdict.js. POST
+  `/api/armor/ratings {set, rating|protect, cls?, v:2}`; no `cls` = all classes; a click without `v:2` on a split
+  set is refused (stale page). Armor Vault set panel: class tabs (`setCls`, `data-setcls`), split rows show a gold
+  "Chosen per class" line; the browser niche engine reads `rateOf(sb, cls)`.
+- Engine: `ratedFor(cls)`, `isDontCare(set, cls)`, `inScopeFor(set, cls)`, protected sets per class.
+- `minPieceSolve(build, pool, sb, isFree, slack, goalOverride)`: exact search over Pareto-pruned pieces per slot
+  (only stats with a minimum matter for the deficit); goal = floor, else best + `thr.keepSlack` (default 10,
+  /settings "Close-enough points"); fewest non-free pieces wins. `armorDeclutter()` collects every exotic × set
+  into `jobs`, re-solves them against each other (≤ 6 passes), then a DROP PASS removes pieces every user can do
+  without. Result field `minimize {slack, jobs, passes, dropped, buildPieces, protectedFree}`; each variant now has
+  `bestDeficit`, `goal`, `newPieces`. ~250 ms on 877 pieces. Numbers + reasoning: NEXT_PHASE 2026-12-14.
+
 ## How Diego runs it (the plain-English setup)
 
 **Opening the app (2026-11-27, Diego: *"I need an easy way to open the webpage, I can never

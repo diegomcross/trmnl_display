@@ -155,10 +155,13 @@ async function fetchOk(url, ms) {
     'reuse bias exists — later builds prefer pieces an earlier exotic already kept');
   has('vault-verdict.js', /minDeficit\(setTotals\(Object\.values\(trial\)\), build\) <= champ\.deficit/,
     'reuse never costs the build ground against its floor');
-  has('vault-verdict.js', /const keptPool = pool\.filter\(\(p\) => p\.x \|\| keptIds\.has\(p\.id\)\)/,
-    'a non-★ exotic is offered the already-kept pieces first');
-  has('vault-verdict.js', /if \(wide\.deficit < champ\.deficit\)/,
-    'a non-★ exotic claims a new piece only when widening closes the gap');
+  // 2026-12-14 (fewest pieces): every build — ★ or not — takes already-kept pieces first and claims a
+  // new piece only when the kept ones can't reach its goal. Replaces the non-★-only keptPool/wide
+  // checks; the behaviour they guarded is now the rule for every build (minPieceSolve's sort).
+  has('vault-verdict.js', 'ok.sort((a, b) => a.cost - b.cost || a.def - b.def',
+    'every build takes already-kept pieces first (fewest NEW pieces wins)');
+  has('vault-verdict.js', 'const goal = goalOverride != null ? goalOverride : (best === 0 ? 0 : best + slack);',
+    'a build claims a new piece only when kept pieces miss its goal (floor, or within close-enough of the best)');
   has('vault-verdict.js', "if (it.tag === 'favorite') { run.counts.skip++",
     'Apply never touches a piece you tagged favorite');
   has('vault-verdict.js', /const dryRun = opts\.dryRun !== false;/,
@@ -292,14 +295,74 @@ async function fetchOk(url, ms) {
     has('vault-verdict.js', /DEFAULT_PROTECTED_SETS = \["Atheon's Memory", 'Swordmaster', 'Sage Protector'\]/, 'Rule 2: Atheon\'s Memory / Swordmaster / Sage Protector seed the "keep a full set" checkbox');
 
     // 2026-12-13: set controls + stand-in exotics (edge-case table in docs/NEXT_PHASE.md)
-    const crFn = (src.match(/const cleanRatings = [\s\S]*?\r?\n};\r?\n/) || [''])[0];
-    let crOk = false;
+    const crA = src.indexOf('const ARMOR_CLASSES = '), crB = src.indexOf('function readRatingsFile');
+    let crOk = false, pcOk = false, pcDetail = '';
     try {
-      const f = new Function('RATING_VALUES', crFn + '; return cleanRatings;')(['4pc', '2pc', 'dontcare', 'und']);
-      const r = f({ A: 'ignore', B: '4pc', C: 'dontcare', D: 'bogus' });
+      const H = new Function('RATING_VALUES', src.slice(crA, crB) + '; return { cleanRatings, cleanProtect, ratingFor, protectFor, withClassValue };')(['4pc', '2pc', 'dontcare', 'und']);
+      const r = H.cleanRatings({ A: 'ignore', B: '4pc', C: 'dontcare', D: 'bogus' });
       crOk = r.A === 'und' && r.B === '4pc' && r.C === 'dontcare' && !('D' in r);
-    } catch { crOk = false; }
+      // 2026-12-14 per class: Titan 4pc + Warlock Don't care on the same set
+      const t = [];
+      const split = H.cleanRatings({ S: H.withClassValue(H.withClassValue('und', 'Titan', '4pc', 'und'), 'Warlock', 'dontcare', 'und') });
+      t.push(['split kept', H.ratingFor(split, 'S', 'Titan') === '4pc' && H.ratingFor(split, 'S', 'Warlock') === 'dontcare' && H.ratingFor(split, 'S', 'Hunter') === 'und']);
+      t.push(['all-classes click = one string', H.withClassValue({ Warlock: '4pc' }, '', '2pc', 'und') === '2pc']);
+      t.push(['agreeing classes collapse to a string', H.cleanRatings({ S: { Warlock: '4pc', Hunter: '4pc', Titan: '4pc' } }).S === '4pc']);
+      t.push(['old string file reads on every class', H.ratingFor({ S: '4pc' }, 'S', 'Hunter') === '4pc']);
+      t.push(['missing set = Undecided', H.ratingFor({}, 'S', 'Titan') === 'und']);
+      t.push(['bad per-class value = Undecided', H.ratingFor(H.cleanRatings({ S: { Titan: 'bogus', Warlock: '4pc' } }), 'S', 'Titan') === 'und']);
+      const pr = H.cleanProtect({ A: true, B: { Titan: true }, C: { Titan: true, Warlock: true, Hunter: true }, D: {}, E: false });
+      t.push(['protect per class', pr.A === true && pr.C === true && !('D' in pr) && !('E' in pr) && H.protectFor(pr, 'B', 'Titan') && !H.protectFor(pr, 'B', 'Warlock')]);
+      const bad = t.filter(([, v]) => !v).map(([n]) => n);
+      pcOk = !bad.length; pcDetail = bad.join(', ');
+    } catch (err) { crOk = false; pcOk = false; pcDetail = err.message; }
     check('Old "Ignore" ratings migrate to Undecided (same engine verdicts), unknown values dropped', crOk);
+    check('Set ratings + "keep a full set" are per class (Titan 4pc / Warlock Don\'t care on one set)', pcOk, pcDetail);
+    has('vault-verdict.js', "return json({ ok: false, error: 'this set is chosen per class now",
+      'A page opened before the per-class update can never flatten a per-class choice');
+    has('vault-verdict.js', 'const fitRated = ratedFor(cls).filter', 'Each class aims only for the sets rated for THAT class');
+    has('vault-verdict.js', '!protectFor(protectMap, setName, it.cls)) continue;   // ticked for THIS class', '"Keep a full set" keeps only on the classes it is ticked for');
+
+    // 2026-12-14 fewest pieces: minPieceSolve on a tiny made-up vault
+    let mpOk = false, mpDetail = '';
+    try {
+      const a0 = src.indexOf('const PRIO_W = '), a1 = src.indexOf('function isUpgrade(');
+      const M = new Function('STATKEYS', src.slice(a0, a1) + '; return { minPieceSolve };')(['w', 'h', 'c', 'g', 's', 'm']);
+      const S = ['Helmet', 'Gauntlets', 'Chest', 'Leg', 'Class Item'];
+      let n = 0;
+      const P = (slot, s, sb, x) => ({ id: 'p' + (++n), cls: 'Warlock', slot, x: !!x, n: x ? 'Exo' : slot, hash: x ? 1 : 0, sb: sb || '', t: 5, s: Object.assign({ w: 0, h: 0, c: 0, g: 0, s: 0, m: 0 }, s) });
+      const build = (min) => ({ cls: 'Warlock', exotic: { hash: 1, n: 'Exo', slot: 'Helmet' }, prio: ['s', 'm', 'w', 'h', 'c', 'g'],
+        min: Object.assign({ w: 0, h: 0, c: 0, g: 0, s: 0, m: 0 }, min), max: { w: 200, h: 200, c: 200, g: 200, s: 200, m: 200 } });
+      const ex = P('Helmet', { s: 30, m: 25 }, '', true);
+      const t = [];
+      // 1. an identical copy that is already kept beats a fresh one
+      const g1 = P('Gauntlets', { s: 30, m: 25 }, 'A'), g1b = P('Gauntlets', { s: 30, m: 25 }, 'A');
+      const rest = S.slice(2).map((sl) => P(sl, { s: 30, m: 25 }, 'A'));
+      let r = M.minPieceSolve(build({ s: 150, m: 150 }), [ex, g1, g1b, ...rest], { name: 'A', want: 4 }, (id) => id === g1b.id, 10);
+      t.push(['kept twin reused', r.slots.Gauntlets.id === g1b.id]);
+      // 2. floor reachable: a kept weaker piece that still reaches the floor wins over a stronger new one
+      const g2 = P('Gauntlets', { s: 30, m: 25 }, 'A'), g2k = P('Gauntlets', { s: 25, m: 20 }, 'A');
+      r = M.minPieceSolve(build({ s: 100, m: 100 }), [ex, g2, g2k, ...rest], { name: 'A', want: 4 }, (id) => id === g2k.id, 0);
+      t.push(['floor met with kept piece', r.slots.Gauntlets.id === g2k.id && r.deficit === 0 && r.cost === 3]);
+      // 3. floor unreachable: within close-enough (10) → kept piece; with 0 → the best one
+      const g3 = P('Gauntlets', { s: 30, m: 25 }, 'A'), g3k = P('Gauntlets', { s: 25, m: 25 }, 'A');
+      const pool3 = [ex, g3, g3k, ...rest], kept3 = (id) => id === g3k.id;
+      const r10 = M.minPieceSolve(build({ s: 200, m: 200 }), pool3, { name: 'A', want: 4 }, kept3, 10);
+      const r0 = M.minPieceSolve(build({ s: 200, m: 200 }), pool3, { name: 'A', want: 4 }, kept3, 0);
+      t.push(['close-enough takes the kept piece', r10.slots.Gauntlets.id === g3k.id && r10.deficit - r10.best === 5]);
+      t.push(['close-enough 0 = the very best', r0.slots.Gauntlets.id === g3.id && r0.deficit === r0.best]);
+      // 4. 4-piece: an off-set piece is never used while the set has one in that slot
+      const off = P('Gauntlets', { s: 30, m: 30 }, 'B'), inA = P('Gauntlets', { s: 20, m: 20 }, 'A');
+      r = M.minPieceSolve(build({ s: 150, m: 150 }), [ex, off, inA, ...rest], { name: 'A', want: 4 }, () => false, 10);
+      t.push(['4pc stays in the set', r.slots.Gauntlets.id === inA.id]);
+      // 5. 2-piece: at least two pieces of the set, even when off-set pieces score higher
+      const two = S.slice(1).flatMap((sl) => [P(sl, { s: 30, m: 30 }, 'B'), P(sl, { s: 20, m: 20 }, 'A')]);
+      r = M.minPieceSolve(build({ s: 300, m: 300 }), [ex, ...two], { name: 'A', want: 2 }, () => false, 0);
+      t.push(['2pc has two set pieces', S.filter((sl) => r.slots[sl] && r.slots[sl].sb === 'A').length === 2]);
+      const bad = t.filter(([, v]) => !v).map(([nm]) => nm);
+      mpOk = !bad.length; mpDetail = bad.join(', ');
+    } catch (err) { mpOk = false; mpDetail = err.message; }
+    check('Fewest pieces: kept copies reused, floor = good enough, close-enough tolerance, 2pc/4pc rules hold', mpOk, mpDetail);
+    has('vault-verdict.js', '// DROP PASS.', 'Fewest pieces: a final pass drops any piece every build can do without');
     const rr = src.indexOf("startsWith('/api/armor/ratings')");
     check('Set-ratings route sits above the /api/armor prefix route', rr > 0 && ar > 0 && rr < ar);
     has('vault-verdict.js', "error: 'nothing to migrate'", 'An empty browser can never upload (migrate) blank ratings');
@@ -315,7 +378,10 @@ async function fetchOk(url, ms) {
     has('.gitignore', 'armor-ratings.json', 'Set ratings file is never committed');
     has('.gitignore', 'exotic-usage.json', 'Exotic usage log is never committed');
     hasNot('vault-verdict.html', /data-r="ignore"/, 'Armor Vault no longer offers the ambiguous Ignore button');
-    has('vault-verdict.html', 'pushRating({set:nm,rating:seg.dataset.r})', 'Armor Vault saves each rating click to the PC');
+    has('vault-verdict.html', 'pushRating({set:nm,rating:r,cls:setCls||undefined,v:2})', 'Armor Vault saves each rating click to the PC (one class, or all three)');
+    has('vault-verdict.html', 'data-setcls=', 'Armor Vault set panel has class tabs (All classes / Warlock / Hunter / Titan)');
+    has('vault-verdict.html', 'is chosen per class (${rSummary(nm)}).', 'Flattening a per-class set choice from "All classes" asks first');
+    has('settings.html', 'id="thKeepSlack"', 'Close-enough points is adjustable in Settings');
     has('vault-verdict.js', "'Collective Psyche': ['solar', 'strand', 'prism']", 'Rule 3: Collective Psyche judged only by Solar/Strand/Prismatic builds');
     has('vault-verdict.js', 'None of the ${rows.length} builds that use', 'Rule 4: junk reasons name every build that passed on the piece');
   }

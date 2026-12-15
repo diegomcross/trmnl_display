@@ -537,3 +537,22 @@ Put to him as one sentence each; his reply, verbatim: *"yes to 1, 3 and 4"*, the
   reward lists (`armorSetActs()` in weapon-sources.js). The label is never replaced. The line is hidden when it
   says the same thing as the label (Cyberserpent Null: Gambit = Gambit). Raid/dungeon armor never gets one (those
   reward lists only say "Powerful Gear").
+
+## 11. Per-class set choices + fewest pieces (2026-12-14), BUILT
+- *"We need a way to select set bonus per class ... I cannot select a 4 piece set for the titan and the same set be
+  ignore in the warlock for example"* → set ratings AND "Keep a full set" are **per class**. Armor Vault's set panel
+  has class tabs (All classes / Warlock / Hunter / Titan); "All classes" sets all three. Stored as a string when
+  the three agree, `{Warlock, Hunter, Titan}` when they differ (old files read unchanged).
+- *"make sure that the tool will always try to minimize the number of armor pieces, as long as there's enough pieces
+  to make good builds ... if I need to keep 20 pieces of the Atheon Memory set bonus so I can have good builds (more
+  than 150 stats in the selected attributes), it's ok ... as long as I'm keeping the minimum needed. I don't know how
+  to properly balance this"* → `minPieceSolve()` + a drop pass: every exotic × set build gets a goal (its floor; if
+  the floor can't be reached with owned gear, within **close-enough points** of the best this vault can make,
+  default 10, /settings), and the engine keeps the **smallest set of pieces that meets every goal**. Proof run on
+  his vault: 0 kept pieces can be removed without a build falling below its goal.
+- **Never silently flatten a per-class choice:** the "All classes" tab asks first; a page opened before the update
+  is refused by the server and told to reload.
+- **Decided 2026-12-14:** *"Continue keeping a full set."* — the 21 ticked sets stay ticked, one piece per archetype
+  per slot. (Background:) "Keep a full set" is ticked on 21 sets and keeps one piece **per archetype**
+  per slot — the biggest fixed cost in the vault (see NEXT_PHASE numbers). And 150 in BOTH favorite stats is
+  impossible on drop stats (max ≈ 30+25 per piece), so ★ builds never reach the floor.

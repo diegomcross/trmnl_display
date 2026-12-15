@@ -88,6 +88,7 @@ details.panel[open] summary::after{content:" –"}
 .prot input{accent-color:var(--gold);width:16px;height:16px}
 .prot.on{color:var(--gold)}
 .scount{margin-top:6px;font-size:11.5px;color:var(--dim)}
+.split{margin-top:6px;font-size:11.5px;color:var(--gold)}
 .scount b.k{color:var(--keep)} .scount b.j{color:var(--junk)}
 .syncbox{margin-top:10px;padding:10px;border:1px solid var(--gold);background:rgba(207,174,66,.08);font-size:12.5px}
 .savenote{font-size:10.5px;color:var(--dim);margin-top:8px}
@@ -150,8 +151,10 @@ details.panel[open] summary::after{content:" –"}
 
 <details class="panel" id="setPanel">
   <summary>Set bonuses — rate what matters to you</summary>
-  <p class="savenote"><b>4-piece</b> / <b>2-pc only</b>: builds aim for that bonus · <b>Don't care</b>: the bonus doesn't matter — a piece stays only if a build uses it for its stats, otherwise it's junk · <b>Undecided</b>: left alone until you choose. <b>Keep a full set on every class</b>: always keeps the best piece of each archetype in every slot, on every class, whatever the rating. Saved on the PC, so every page and your phone see the same ratings.</p>
+  <p class="savenote"><b>4-piece</b> / <b>2-pc only</b>: builds aim for that bonus · <b>Don't care</b>: the bonus doesn't matter — a piece stays only if a build uses it for its stats, otherwise it's junk · <b>Undecided</b>: left alone until you choose. <b>Keep a full set</b>: always keeps the best piece of each archetype in every slot, whatever the rating. Use the class tabs to choose a set differently per class (e.g. 4-piece on Titan, Don't care on Warlock). Saved on the PC, so every page and your phone see the same ratings.</p>
   <div id="ratingsSync"></div>
+  <div class="bar" id="setClsTabs" style="margin-top:8px"></div>
+  <p class="savenote" id="setClsNote" style="margin-top:4px"></p>
   <div class="bar" style="margin-top:8px">
     <button class="btn sm" id="expBtn">Export ratings</button>
     <button class="btn sm" id="impBtn">Import ratings</button>
@@ -231,8 +234,26 @@ const isClassItem = s => ['Bond','Cloak','Mark'].includes(s);
 const RLBL = {'4pc':'4-piece','2pc':'2-pc only','dontcare':"Don't care",'und':'Undecided'};
 
 // ---------- persistence ----------
-let ratings = {};    // set name -> 4pc|2pc|dontcare|und — the PC copy (armor-ratings.json), mirrored to localStorage
-let PROTECT = {};    // set name -> true = "Keep a full set on every class"
+let ratings = {};    // set name -> 4pc|2pc|dontcare|und, or {Warlock,Hunter,Titan} when the classes differ (2026-12-14) — the PC copy, mirrored to localStorage
+let PROTECT = {};    // set name -> true (every class) | {Warlock:true,...} = "Keep a full set" on those classes
+const CLASSES=['Warlock','Hunter','Titan'];
+let setCls='';       // set panel tab: '' = All classes, else one class
+// readers — a set's value is a string (same on every class) or a per-class object
+const rFor=(nm,cls)=>{ const v=ratings[nm]; return !v?'und':typeof v==='string'?v:(v[cls]||'und'); };
+const pFor=(nm,cls)=>{ const v=PROTECT[nm]; return v===true||!!(v&&v[cls]); };
+const isSplit=nm=>{ const v=ratings[nm]; return !!v&&typeof v==='object'; };
+const pSplit=nm=>{ const v=PROTECT[nm]; return !!v&&v!==true; };
+function setLocalRating(nm,cls,r){
+  if(!cls){ ratings[nm]=r; return; }
+  const per={}; CLASSES.forEach(c=>per[c]=rFor(nm,c)); per[cls]=r;
+  ratings[nm]=CLASSES.every(c=>per[c]===per.Warlock)?per.Warlock:per;
+}
+function setLocalProtect(nm,cls,on){
+  if(!cls){ if(on) PROTECT[nm]=true; else delete PROTECT[nm]; return; }
+  const on3=CLASSES.filter(c=>c===cls?on:pFor(nm,c));
+  if(on3.length===3) PROTECT[nm]=true; else if(on3.length) PROTECT[nm]=Object.fromEntries(on3.map(c=>[c,true])); else delete PROTECT[nm];
+}
+const rSummary=nm=>CLASSES.map(c=>`${c} ${RLBL[rFor(nm,c)]}`).join(' · ');
 let RATINGS_SERVER = false, SETCOUNTS = null;
 let exoFavs = {};    // exotic name -> array of stat keys, e.g. ['s','c']
 let exoFloors = {};  // exotic name -> per-exotic stat-floor override (number) | undefined = inherit
@@ -273,6 +294,7 @@ const saveRatings=()=>saveStore('vv-ratings',ratings);   // local mirror only �
 // overwrite each other; replies are applied in order (a slow old reply can't undo a newer click).
 let PENDING_LOCAL=null, SYNC_DIFF=[], ratingSeq=0, countsTimer=null;
 const normR=r=>{ const o={}; for(const [k,v] of Object.entries(r||{})){ const x=v==='ignore'?'und':v; if(x) o[k]=x; } return o; };
+const rKey=v=>!v?'und':typeof v==='string'?v:JSON.stringify(CLASSES.map(c=>v[c]||'und'));
 async function loadRatingsFromPC(){
   const local=normR(ratings);
   const s=await getJSON('/api/armor/ratings').catch(()=>null);
@@ -287,7 +309,7 @@ async function loadRatingsFromPC(){
     return;
   }
   ratings=s.ratings||{}; PROTECT=s.protect||{};
-  const diff=[...new Set([...Object.keys(local),...Object.keys(ratings)])].filter(k=>(local[k]||'und')!==(ratings[k]||'und'));
+  const diff=[...new Set([...Object.keys(local),...Object.keys(ratings)])].filter(k=>rKey(local[k])!==rKey(ratings[k]));
   if(!s.browserSettled && Object.keys(local).length && diff.length){ PENDING_LOCAL=local; SYNC_DIFF=diff; renderSync(); return; }
   if(!s.browserSettled) pushRating({settle:true});
   saveRatings();
@@ -295,7 +317,8 @@ async function loadRatingsFromPC(){
 function renderSync(){
   const box=$('ratingsSync'); if(!box) return;
   if(!PENDING_LOCAL){ box.innerHTML=''; return; }
-  const rows=SYNC_DIFF.slice(0,12).map(k=>`<div>${esc(k)}: this browser <b>${RLBL[PENDING_LOCAL[k]||'und']}</b> · PC <b>${RLBL[ratings[k]||'und']}</b></div>`).join('');
+  const lbl=v=>!v?RLBL.und:typeof v==='string'?(RLBL[v]||v):CLASSES.map(c=>`${c} ${RLBL[v[c]||'und']}`).join(', ');
+  const rows=SYNC_DIFF.slice(0,12).map(k=>`<div>${esc(k)}: this browser <b>${lbl(PENDING_LOCAL[k])}</b> · PC <b>${lbl(ratings[k])}</b></div>`).join('');
   box.innerHTML=`<div class="syncbox"><b>Your set ratings in this browser differ from the ones saved on the PC</b> for ${SYNC_DIFF.length} set${SYNC_DIFF.length>1?'s':''}. Which should win? (asked once)
     <div style="margin:6px 0">${rows}${SYNC_DIFF.length>12?`<div>…and ${SYNC_DIFF.length-12} more</div>`:''}</div>
     <div class="bar"><button class="btn sm" data-sync="browser">Use this browser's</button><button class="btn sm" data-sync="pc">Keep the PC's</button></div></div>`;
@@ -330,7 +353,7 @@ function refreshSetCounts(){
 }
 function setCountLine(nm){
   const c=SETCOUNTS&&SETCOUNTS[nm]; if(!c) return '';
-  const parts=['Warlock','Hunter','Titan'].filter(k=>c[k]).map(k=>{
+  const parts=(setCls?[setCls]:CLASSES).filter(k=>c[k]).map(k=>{
     const x=c[k], alone=x.oos+x.review;
     return `${k}: <b class="k">${x.keep} keep</b>${x.junk?` · <b class="j">${x.junk} junk</b>`:''}${alone?` · ${alone} left alone`:''}`;
   });
@@ -358,7 +381,7 @@ function applyExoticsFromServer(ex){
     if(v&&v.fav) exoStars[n]=true;
   }
 }
-const rateOf = sb => sb ? (ratings[sb]||'und') : 'ignore';
+const rateOf = (sb,cls) => sb ? rFor(sb,cls) : 'ignore';   // per class since 2026-12-14
 const favOf = n => exoFavs[n]||[];   // [primary, secondary?, tertiary?] — max 3, order matters (Diego 2026-07-12)
 // Copies of a tuned exotic rank by the WEIGHTED SUM of the favorite stats (3×primary +
 // 2×secondary + 1×tertiary) — every picked stat always matters ("preferably both/all"),
@@ -406,7 +429,7 @@ function compute(o){
       else{ key = `X|${it.cls}|${it.n}|${it.a}|${it.ter}`; it.pend=true; } // untuned: per-niche + pending
     }
     else{
-      const r = rateOf(it.sb);
+      const r = rateOf(it.sb,it.cls);
       it.pend = (r==='und' && !!it.sb);
       if(r==='ignore'||r==='dontcare') key = `L|${it.cls}|${slot}|${it.a}|${it.ter}|`;   // global stat pool
       else if(r==='2pc')    key = `L|${it.cls}|${slot}|${it.a}|2|${it.sb}`;              // per slot+archetype
@@ -421,7 +444,7 @@ function compute(o){
     arr.sort((a,b)=> b.fscore-a.fscore || b.f1-a.f1 || b.t-a.t || b.tot-a.tot || b.mw-a.mw || (TAGRANK[b.tag]-TAGRANK[a.tag]) || b.lo-a.lo);
     const best = arr[0];
     best.v='keep';
-    const r = best.x?'':rateOf(best.sb);
+    const r = best.x?'':rateOf(best.sb,best.cls);
     const bf = best.x?favOf(best.n):[];
     best.why = bf.length
       ? (arr.length>1?`Best of ${arr.length} copies — `:'Only copy — ')+favMath(best,bf)+'.'
@@ -540,13 +563,23 @@ function bungieLine(s){
   return `<p class="sba"><b>Bungie lists:</b> ${esc(ba.s)}</p>`;
 }
 function renderSets(){
-  const counts={};
-  ITEMS.forEach(i=>{ if(i.sb) counts[i.sb]=(counts[i.sb]||0)+1; });
-  const names=Object.keys(counts).sort((a,b)=>counts[b]-counts[a]);
+  $('setClsTabs').innerHTML=['',...CLASSES].map(x=>
+    `<button class="tab disp ${setCls===x?'on':''}" data-setcls="${x}">${x||'All classes'}</button>`).join('');
+  $('setClsNote').innerHTML=setCls
+    ? `Choices here apply to <b>${setCls}</b> only.`
+    : `Choices here apply to <b>all three classes</b>. Pick a class tab to choose a set differently for one class.`;
+  const counts={}, mine={};
+  ITEMS.forEach(i=>{ if(i.sb){ counts[i.sb]=(counts[i.sb]||0)+1; if(!setCls||i.cls===setCls) mine[i.sb]=(mine[i.sb]||0)+1; } });
+  // a class tab lists that class's sets first (by how many pieces it owns); sets it owns none of go last
+  const names=Object.keys(counts).sort((a,b)=>(mine[b]||0)-(mine[a]||0)||counts[b]-counts[a]||a.localeCompare(b));
   $('setList').innerHTML=names.map(nm=>{
-    const s=SETS[nm], r=ratings[nm]||'und';
+    const s=SETS[nm], split=isSplit(nm);
+    // All-classes tab: a set chosen differently per class highlights no button and spells the split out
+    const r=setCls?rFor(nm,setCls):(split?'':(ratings[nm]||'und'));
+    const pOn=setCls?pFor(nm,setCls):PROTECT[nm]===true, pMixed=!setCls&&pSplit(nm);
+    const n=setCls?(mine[nm]||0):counts[nm];
     return `<div class="srow">
-      <div class="sh"><span class="snm">${nm} <span style="color:var(--dim);font-weight:400">· ${counts[nm]} pcs</span></span><span class="ssrc">${s.src}</span></div>
+      <div class="sh"><span class="snm">${nm} <span style="color:var(--dim);font-weight:400">· ${n} pcs${setCls?` on ${setCls}`:''}</span></span><span class="ssrc">${s.src}</span></div>
       ${bungieLine(s)}
       <p class="perk"><span class="pcx">2-pc ${s.p2[0]}</span> — ${s.p2[1]}</p>
       <p class="perk"><span class="pcx">4-pc ${s.p4[0]}</span> — ${s.p4[1]}</p>
@@ -556,7 +589,8 @@ function renderSets(){
         <button class="${r==='dontcare'?'onI':''}" data-r="dontcare">Don't care</button>
         <button class="${r==='und'?'onU':''}" data-r="und">Undecided</button>
       </div>
-      <label class="prot ${PROTECT[nm]?'on':''}"><input type="checkbox" data-prot="${nm.replace(/"/g,'&quot;')}" ${PROTECT[nm]?'checked':''}> Keep a full set on every class</label>
+      ${split?`<div class="split">Chosen per class: ${rSummary(nm)}</div>`:''}
+      <label class="prot ${pOn||pMixed?'on':''}"><input type="checkbox" data-prot="${nm.replace(/"/g,'&quot;')}" ${pOn?'checked':''} ${pMixed?'data-mixed="1"':''}> ${setCls?`Keep a full set on ${setCls}`:'Keep a full set on every class'}${pMixed?` <span class="split">(now: ${CLASSES.filter(c=>pFor(nm,c)).join(', ')})</span>`:''}</label>
       ${setCountLine(nm)}
     </div>`;
   }).join('');
@@ -738,7 +772,7 @@ function card(i){
   const fav=i.x?favOf(i.n):[];
   const stats=['w','h','c','g','s','m'].map(k=>
     `<span class="st ${i.s[k]>=20?'hi':''} ${fav.includes(k)?'fv':''}">${STATN[k]} <b>${i.s[k]}</b></span>`).join('');
-  let rl = i.sb ? ` · <span class="flag">${i.sb}: ${RLBL[rateOf(i.sb)]}</span>` : '';
+  let rl = i.sb ? ` · <span class="flag">${i.sb}: ${RLBL[rateOf(i.sb,i.cls)]}</span>` : '';
   if(fav.length) rl += ` · <span class="flag">fav ${fav.map(k=>`${STATN[k]} ${i.s[k]||0}`).join(' › ')} (score ${i.fscore})</span>`;
   return `<div class="card v${i.v}">
     <div class="top"><span class="nm ${i.x?'ex':''}">${i.n}</span><span class="vb v${i.v} disp">${i.v}</span></div>
@@ -752,9 +786,22 @@ function card(i){
 // ---------- events ----------
 document.body.addEventListener('click',e=>{
   const seg=e.target.closest('.seg button');
-  if(seg){ const nm=seg.parentElement.dataset.set; ratings[nm]=seg.dataset.r; saveRatings(); pushRating({set:nm,rating:seg.dataset.r}); const keep=$('setPanel').open; render(); $('setPanel').open=keep; return; }
+  if(seg){
+    const nm=seg.parentElement.dataset.set, r=seg.dataset.r;
+    // flattening a per-class choice from the All-classes tab is never silent
+    if(!setCls&&isSplit(nm)&&!confirm(`${nm} is chosen per class (${rSummary(nm)}).\n\nSet it to "${RLBL[r]}" on all three classes?`)) return;
+    setLocalRating(nm,setCls,r); saveRatings(); pushRating({set:nm,rating:r,cls:setCls||undefined,v:2});
+    const keep=$('setPanel').open; render(); $('setPanel').open=keep; return;
+  }
   const pr=e.target.closest('[data-prot]');
-  if(pr){ const nm=pr.dataset.prot; if(pr.checked) PROTECT[nm]=true; else delete PROTECT[nm]; pushRating({set:nm,protect:pr.checked}); const keep=$('setPanel').open; render(); $('setPanel').open=keep; return; }
+  if(pr){
+    const nm=pr.dataset.prot;
+    if(!setCls&&pr.dataset.mixed&&!confirm(`"Keep a full set" for ${nm} is ticked on ${CLASSES.filter(c=>pFor(nm,c)).join(', ')} only.\n\n${pr.checked?'Tick':'Untick'} it on all three classes?`)){ pr.checked=!pr.checked; return; }
+    setLocalProtect(nm,setCls,pr.checked); pushRating({set:nm,protect:pr.checked,cls:setCls||undefined,v:2});
+    const keep=$('setPanel').open; render(); $('setPanel').open=keep; return;
+  }
+  const sc=e.target.closest('[data-setcls]');
+  if(sc){ setCls=sc.dataset.setcls; const keep=$('setPanel').open; renderSets(); $('setPanel').open=keep; return; }
   const sy=e.target.closest('[data-sync]');
   if(sy){ settleRatings(sy.dataset.sync); return; }
   const sb2=e.target.closest('[data-exostar]');

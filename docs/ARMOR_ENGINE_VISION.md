@@ -242,3 +242,16 @@ chose:
 > "Now new update is expected for the next 12 months, I believe. Build review page."
 
 (Read as "No new update". Quoted as typed.)
+
+---
+
+**2026-12-14** — per-class set choices and the fewest-pieces rule:
+
+> "We need a way to select set bonus per class, right now it's not intuitive and I cannot select a 4 piece set
+> for the titan and the same set be ignore in the warlock for example"
+
+> "make sure that the tool will always try to minimize the number of armor pieces, as long as there's enough
+> pieces to make good builds - you will have to show me your reasoning so this doesn't break - I'm not confident I
+> can explain properly, but the idea is, if I need to keep 20 pieces of the Atheon Memory set bonus so I can have
+> good builds (more than 150 stats in the selected attributes), it's ok (20 is a made-up number), as long as I'm
+> keeping the minimum needed. I don't know how to properly balance this"
